@@ -225,9 +225,21 @@ Exige login (`Authorization: Bearer <token>`). O admin corrige **um campo por ve
 
 | Método | Rota | Descrição |
 |---|---|---|
+| GET | `/api/respostas` | Lista as respostas para a auditoria, com filtros (abaixo) |
 | GET | `/api/respostas/:respostaId` | Resposta com estabelecimento e taxas por período |
 | PATCH | `/api/respostas/:respostaId` | Corrige ou apaga um campo |
 | GET | `/api/respostas/:respostaId/historico` | Alterações da resposta, a mais recente primeiro (estabelecimento e admin) |
+| GET | `/api/respostas/historico` | Histórico geral de todas as respostas, o mais recente primeiro |
+
+Filtros do `GET /api/respostas` (todos opcionais; `TODAS`/`TODOS` ou vazio = sem filtro):
+`tipo` (`CONSOLIDADA`, `EXPECTATIVA`), `status` (`COMPLETA` = nenhuma taxa apagada, `EXCLUIDO` = ao menos uma taxa apagada
+pelo admin), `pesquisaId`, `busca` (nome fantasia ou código interno), `pagina` (padrão 1) e `limite` (padrão 50, máx. 200).
+Cada item traz a resposta, `pesquisa` (`id`, `tipo`, `status`), `status`, `camposExcluidos` e `totalAlteracoes`;
+o envelope traz `total`, `pagina` e `limite`.
+
+Filtros do histórico geral: `pesquisaId`, `respostaId`, `tipo`, `autor` (`ESTABELECIMENTO`, `ADMINISTRADOR`), `pagina` e `limite`.
+Cada registro traz `alteradoEm`, `autor`, `administrador`, `acao` (`CORRECAO_ADMINISTRADOR`, `CAMPO_EXCLUIDO` ou
+`RETIFICACAO_ESTABELECIMENTO`), `respostaId`, `pesquisa`, `estabelecimento`, `campo`, `periodo`, `valorAnterior` e `valorNovo`.
 
 Body do PATCH (um dos formatos):
 
@@ -326,6 +338,80 @@ Diárias do período = dias de início a fim, contando os dois (outubro = 31, 31
 
 O cálculo fica em `backend/src/modules/indicadores/calculo.ts` (sem banco), conferido por `npm test` contra a planilha de conferência em `backend/tests/planilha-oto.ts`.
 
+### Parâmetros de cálculo (UC10)
+
+Exige login. Os parâmetros são o % de day use e a diária média por tipo de hospedagem (`HOTEL`, `RESORT`, `POUSADA`, `GERAL`), aritmética e ponderada (RF09).
+
+| Método | Rota | Descrição |
+|---|---|---|
+| GET | `/api/parametros` | Conjunto ativo, sempre com as 8 diárias (`valor: null` = não informada) |
+| PUT | `/api/parametros` | Grava novos valores; vale para os próximos cálculos |
+| GET | `/api/parametros/historico` | Todos os conjuntos já gravados, o mais recente primeiro |
+
+Body do PUT:
+
+```json
+{
+  "percentualDayUse": 15.15,
+  "diariasMedias": [
+    { "categoria": "HOTEL", "metodo": "PONDERADA", "valor": 350.5 },
+    { "categoria": "GERAL", "metodo": "ARITMETICA", "valor": null }
+  ],
+  "observacao": "Pesquisa de diárias de novembro"
+}
+```
+
+- `percentualDayUse` de 0 a 99,99 e diária média ≥ 0, no máximo 2 casas decimais (aceita `"16,5"`). Valor inválido retorna `400 DADOS_INVALIDOS` apontando o campo (ex.: `diariasMedias.0.valor`) e nada é gravado (UC10 E1).
+- Diárias não enviadas continuam com o valor atual; `valor: null` apaga a diária daquele tipo/método e o RevPAR dele fica pendente no cálculo (UC09 E2).
+- Cada gravação cria um conjunto novo e desativa o anterior, então os cálculos já feitos continuam ligados aos parâmetros que usaram. O banco garante um só conjunto ativo (índice único parcial).
+
+### Importação de indicadores históricos (UC11)
+
+Exige login. Importa só indicadores já calculados (RN21), da planilha histórica do OTO salva como **CSV**
+(no Excel: *Salvar como → CSV (separado por ponto e vírgula)*). Períodos nas colunas, indicadores nas linhas:
+
+```text
+indicador;dimensao;unidade;Outubro/2025;Finados 2025
+data_inicio;;;2025-10-01;31/10/2025
+data_fim;;;2025-10-31;02/11/2025
+tipo_dado;;;REALIZADO;REALIZADO
+TAXA_OCUPACAO_PONDERADA;TOTAL;%;72,5;95
+TURISTAS_TOTAL;;turistas;1.182.340;48.210
+REVPAR_PONDERADA;HOTEL;R$;250,10;300
+```
+
+- Linha 1: `indicador`, `dimensao`, `unidade` e o nome de cada período (coluna D em diante).
+- `data_inicio` e `data_fim` (AAAA-MM-DD ou DD/MM/AAAA) são obrigatórias; `tipo_dado` é opcional (padrão `REALIZADO`).
+- Código do indicador em maiúsculas com `_` (os mesmos do cálculo, ex.: `TURISTAS_TOTAL`); dimensão vazia vale `TOTAL`.
+- Separador `;` ou `,` (detectado sozinho). Com `;` (Excel em português), vírgula é decimal e ponto é milhar: `72,5`, `1.182.340`, `1.234,5`. Com `,`, ponto é decimal (`72.5`). Célula vazia = indicador não informado no período.
+
+| Método | Rota | Descrição |
+|---|---|---|
+| POST | `/api/importacoes` | Lê o arquivo e devolve a **prévia** (nada é gravado em `indicador_historico` ainda) |
+| GET | `/api/importacoes` | Importações feitas, com status (`PREVIA`, `IMPORTADA`, `FALHOU`) |
+| GET | `/api/importacoes/:importacaoId` | Prévia ou resultado de uma importação |
+| POST | `/api/importacoes/:importacaoId/confirmar` | Grava os indicadores da prévia, marcados como importados |
+
+Body do POST (o front lê o arquivo com `FileReader.readAsText` e envia o texto; até 5 MB):
+
+```json
+{ "nomeArquivo": "historico-2024.csv", "conteudo": "indicador;dimensao;unidade;..." }
+```
+
+A prévia traz `periodos[]` (coluna, nome, datas, `totalIndicadores`, `existente`, `indicadoresJaImportados`,
+`temIndicadoresCalculados`), `indicadores[]` (código, dimensão, unidade e valor por coluna), `periodosParaDecidir`
+(colunas que já têm indicadores importados, UC11 A1) e `aviso` se o mesmo arquivo já foi importado.
+
+Formato errado retorna `422 FORMATO_INVALIDO` com `campos` apontando linha e coluna
+(ex.: `{ "campo": "linha 6, coluna D", "mensagem": "Valor inválido: \"abc\"" }`), nada é importado (UC11 E1)
+e a tentativa fica registrada com status `FALHOU`.
+
+**Confirmação:** body `{ "decisoes": { "D": "SUBSTITUIR", "E": "IGNORAR" } }`, com a letra da coluna de cada
+período listado em `periodosParaDecidir` (sem conflito, `{}` basta). `SUBSTITUIR` apaga os indicadores que
+outras planilhas importaram para aquele período e grava os novos; `IGNORAR` não importa aquela coluna. Os
+indicadores calculados pelo sistema nunca são apagados. Faltando decisão: `400 DECISAO_PENDENTE` apontando
+`decisoes.<coluna>`. Tudo é gravado numa transação; confirmar de novo retorna `422 IMPORTACAO_JA_PROCESSADA`.
+
 ### Exportação CSV (UC12)
 
 Exige login e exporta somente indicadores agregados, sem respostas individuais.
@@ -337,6 +423,13 @@ Exige login e exporta somente indicadores agregados, sem respostas individuais.
 
 O arquivo pode reunir indicadores calculados e importados, identificados pela coluna
 `origem`. Sem indicadores para o filtro, a API retorna `422 SEM_INDICADORES`.
+
+Para montar o filtro e exportar sem escolher uma pesquisa (inclui períodos que só têm histórico importado):
+
+| Método | Rota | Descrição |
+|---|---|---|
+| GET | `/api/indicadores/periodos` | Períodos com indicadores, com `calculado`, `importado` e `pesquisaIds` (`?origem=IMPORTADO` ou `CALCULADO` filtra) |
+| GET | `/api/indicadores/exportar.csv?periodoIds=1,2` | CSV dos períodos escolhidos: último cálculo concluído de cada um ou, sem cálculo, o histórico importado |
 
 ### Frontend
 
@@ -370,6 +463,8 @@ Projeto-de-SI/
 │   │   ├── modules/
 │   │   │   ├── auth/           # login do administrador
 │   │   │   ├── estabelecimentos/ # consulta do inventário (somente leitura)
+│   │   │   ├── parametros/     # % de day use e diárias médias (UC10)
+│   │   │   ├── importacoes/    # importação do histórico em CSV (UC11)
 │   │   │   ├── pesquisas/      # criar pesquisa e gerar links únicos
 │   │   │   ├── formulario/     # formulário de resposta por link único
 │   │   │   ├── indicadores/    # cálculo dos indicadores (calculo.ts) e rotas

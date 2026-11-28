@@ -26,3 +26,33 @@ export const correcaoSchema = z.discriminatedUnion(
 )
 
 export type Correcao = z.infer<typeof correcaoSchema>
+
+const opcional = <T extends z.ZodTypeAny>(schema: T) =>
+  z.preprocess((valor) => (valor === '' || valor === 'TODAS' || valor === 'TODOS' ? undefined : valor), schema.optional())
+
+const idOpcional = opcional(z.string().regex(/^\d{1,18}$/, 'Id inválido'))
+
+const paginacao = {
+  pagina: z.coerce.number().int().min(1, 'Página deve ser 1 ou mais').default(1),
+  limite: z.coerce.number().int().min(1).max(200, 'No máximo 200 por página').default(50),
+}
+
+// Auditoria (UC08): COMPLETA = nenhum campo apagado; EXCLUIDO = ao menos uma taxa apagada pelo admin.
+export const filtroRespostasSchema = z.object({
+  pesquisaId: idOpcional,
+  tipo: opcional(z.enum(['CONSOLIDADA', 'EXPECTATIVA'], { errorMap: () => ({ message: 'Use CONSOLIDADA ou EXPECTATIVA' }) })),
+  status: opcional(z.enum(['COMPLETA', 'EXCLUIDO'], { errorMap: () => ({ message: 'Use COMPLETA ou EXCLUIDO' }) })),
+  busca: opcional(z.string().trim().max(200)),
+  ...paginacao,
+})
+
+export const filtroHistoricoSchema = z.object({
+  pesquisaId: idOpcional,
+  respostaId: idOpcional,
+  tipo: opcional(z.enum(['CONSOLIDADA', 'EXPECTATIVA'], { errorMap: () => ({ message: 'Use CONSOLIDADA ou EXPECTATIVA' }) })),
+  autor: opcional(z.enum(['ESTABELECIMENTO', 'ADMINISTRADOR'], { errorMap: () => ({ message: 'Use ESTABELECIMENTO ou ADMINISTRADOR' }) })),
+  ...paginacao,
+})
+
+export type FiltroRespostas = z.infer<typeof filtroRespostasSchema>
+export type FiltroHistorico = z.infer<typeof filtroHistoricoSchema>

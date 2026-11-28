@@ -3,7 +3,7 @@ import { ErroHttp } from '../../errors/ErroHttp'
 import { prisma } from '../../lib/prisma'
 import { recalcularSeJaCalculado } from '../indicadores/indicadores.service'
 import { Alteracao, CAMPOS, registrarHistorico, textoOuNulo } from './historico'
-import { Correcao } from './respostas.schemas'
+import { Correcao, FiltroHistorico, FiltroRespostas } from './respostas.schemas'
 
 const respostaComDetalhes = Prisma.validator<Prisma.RespostaPesquisaDefaultArgs>()({
   include: {
@@ -177,4 +177,121 @@ export async function listarHistorico(respostaId: bigint) {
     administrador: item.administrador ? { id: item.administrador.id.toString(), nome: item.administrador.nome } : null,
     alteradoEm: item.alteradoEm,
   }))
+}
+
+// Lista de respostas para a auditoria (UC08 passo 1), com filtros por tipo de pesquisa e status.
+// Só o administrador acessa (RNF03).
+export async function listarRespostas(filtro: FiltroRespostas) {
+  const where: Prisma.RespostaPesquisaWhereInput = {
+    ...(filtro.pesquisaId ? { pesquisaId: BigInt(filtro.pesquisaId) } : {}),
+    ...(filtro.tipo ? { convite: { pesquisa: { tipo: filtro.tipo } } } : {}),
+    ...(filtro.busca
+      ? {
+          OR: [
+            { convite: { estabelecimento: { nomeFantasia: { contains: filtro.busca, mode: 'insensitive' } } } },
+            { convite: { estabelecimento: { codigoInterno: { contains: filtro.busca, mode: 'insensitive' } } } },
+          ],
+        }
+      : {}),
+    ...(filtro.status === 'EXCLUIDO' ? { ocupacoes: { some: { taxaOcupacao: null } } } : {}),
+    ...(filtro.status === 'COMPLETA' ? { ocupacoes: { none: { taxaOcupacao: null } } } : {}),
+  }
+
+  const [total, respostas] = await Promise.all([
+    prisma.respostaPesquisa.count({ where }),
+    prisma.respostaPesquisa.findMany({
+      where,
+      include: {
+        ...respostaComDetalhes.include,
+        convite: { include: { estabelecimento: true, pesquisa: { select: { tipo: true, status: true } } } },
+        _count: { select: { historico: true } },
+      },
+      orderBy: [{ atualizadaEm: 'desc' }, { id: 'desc' }],
+      skip: (filtro.pagina - 1) * filtro.limite,
+      take: filtro.limite,
+    }),
+  ])
+
+  return {
+    total,
+    pagina: filtro.pagina,
+    limite: filtro.limite,
+    respostas: respostas.map((resposta) => {
+      const camposExcluidos = resposta.ocupacoes.filter((ocupacao) => ocupacao.taxaOcupacao === null).length
+      return {
+        ...apresentarResposta(resposta),
+        pesquisa: { id: resposta.pesquisaId.toString(), tipo: resposta.convite.pesquisa.tipo, status: resposta.convite.pesquisa.status },
+        status: camposExcluidos > 0 ? ('EXCLUIDO' as const) : ('COMPLETA' as const),
+        camposExcluidos,
+        totalAlteracoes: resposta._count.historico,
+      }
+    }),
+  }
+}
+
+function descreverAcao(item: { tipoAutor: string; valorNovo: string | null }) {
+  if (item.tipoAutor === 'ESTABELECIMENTO') return 'RETIFICACAO_ESTABELECIMENTO'
+  return item.valorNovo === null ? 'CAMPO_EXCLUIDO' : 'CORRECAO_ADMINISTRADOR'
+}
+
+// Histórico geral de alterações (todas as respostas), a mais recente primeiro.
+export async function listarHistoricoGeral(filtro: FiltroHistorico) {
+  const where: Prisma.HistoricoRespostaWhereInput = {
+    ...(filtro.respostaId ? { respostaId: BigInt(filtro.respostaId) } : {}),
+    ...(filtro.autor ? { tipoAutor: filtro.autor } : {}),
+    ...(filtro.pesquisaId || filtro.tipo
+      ? {
+          resposta: {
+            ...(filtro.pesquisaId ? { pesquisaId: BigInt(filtro.pesquisaId) } : {}),
+            ...(filtro.tipo ? { convite: { pesquisa: { tipo: filtro.tipo } } } : {}),
+          },
+        }
+      : {}),
+  }
+
+  const [total, historico] = await Promise.all([
+    prisma.historicoResposta.count({ where }),
+    prisma.historicoResposta.findMany({
+      where,
+      include: {
+        administrador: { select: { id: true, nome: true } },
+        respostaOcupacao: { include: { pesquisaPeriodo: { include: { periodo: { select: { nome: true } } } } } },
+        resposta: {
+          select: {
+            id: true,
+            pesquisaId: true,
+            convite: { select: { estabelecimento: { select: { id: true, nomeFantasia: true } }, pesquisa: { select: { tipo: true } } } },
+          },
+        },
+      },
+      orderBy: [{ alteradoEm: 'desc' }, { id: 'desc' }],
+      skip: (filtro.pagina - 1) * filtro.limite,
+      take: filtro.limite,
+    }),
+  ])
+
+  return {
+    total,
+    pagina: filtro.pagina,
+    limite: filtro.limite,
+    historico: historico.map((item) => ({
+      id: item.id.toString(),
+      alteradoEm: item.alteradoEm,
+      autor: item.tipoAutor,
+      administrador: item.administrador ? { id: item.administrador.id.toString(), nome: item.administrador.nome } : null,
+      acao: descreverAcao(item),
+      respostaId: item.resposta.id.toString(),
+      pesquisa: { id: item.resposta.pesquisaId.toString(), tipo: item.resposta.convite.pesquisa.tipo },
+      estabelecimento: {
+        id: item.resposta.convite.estabelecimento.id.toString(),
+        nomeFantasia: item.resposta.convite.estabelecimento.nomeFantasia,
+      },
+      campo: NOMES_DOS_CAMPOS[item.campoAlterado] ?? item.campoAlterado,
+      periodo: item.periodoId
+        ? { id: item.periodoId.toString(), nome: item.respostaOcupacao?.pesquisaPeriodo.periodo.nome ?? null }
+        : null,
+      valorAnterior: item.valorAnterior,
+      valorNovo: item.valorNovo,
+    })),
+  }
 }
