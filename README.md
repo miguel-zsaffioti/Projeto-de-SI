@@ -42,7 +42,10 @@ docker compose up --build
 | Health check | http://localhost:3001/health |
 | PostgreSQL | localhost:5432 (usuário: `oto_user`, senha: `oto_pass`, db: `oto`) |
 
-> O banco é inicializado automaticamente com o schema em `database/schema.sql`.
+> Ao subir, o backend aplica as migrations de `backend/prisma/migrations` (`prisma migrate deploy`): tabelas, índices únicos parciais, CHECKs e as views `vw_acompanhamento_pesquisa` e `vw_indicadores_exportacao`. O arquivo `database/schema.sql` **não** é executado pelo Docker; ele é só a referência do modelo.
+>
+> **Banco criado antes das migrations** (com `db push`): rode `docker compose down -v` para recriar o volume, ou marque a migration inicial como aplicada e aplique o resto:
+> `docker compose exec backend npx prisma migrate resolve --applied 20261128120000_init && docker compose exec backend npx prisma migrate deploy`.
 
 Para parar:
 ```bash
@@ -64,7 +67,7 @@ docker compose down -v
 cd backend
 cp .env.example .env     # ajuste DATABASE_URL se necessário
 npm install
-npm run db:push          # aplica o schema Prisma no banco
+npm run db:deploy        # aplica as migrations no banco (tabelas, índices parciais, CHECKs e views)
 npm run db:seed          # popula admin, inventário, RHC e parâmetros
 npm run dev              # inicia com tsx --watch, hot-reload
 ```
@@ -72,8 +75,9 @@ npm run dev              # inicia com tsx --watch, hot-reload
 #### Comandos Prisma úteis
 
 ```bash
-npm run db:push      # aplica prisma/schema.prisma no banco (dev)
-npm run db:migrate   # cria e aplica uma migration versionada
+npm run db:deploy    # aplica as migrations de prisma/migrations (é o que o Docker e o CI usam)
+npm run db:migrate   # cria e aplica uma migration nova depois de alterar o schema.prisma
+npm run db:push      # só para protótipo: aplica o schema.prisma sem migration e SEM views/índices parciais
 npm run db:studio    # abre o Prisma Studio (UI do banco)
 npm run db:generate  # regenera o Prisma Client
 npm run db:seed      # dados iniciais (pode rodar várias vezes sem duplicar)
@@ -209,6 +213,8 @@ Body do PATCH (um dos formatos):
 { "campo": "emailConfirmacao", "valor": "gerente@hotel.com" }
 ```
 
+Com a preferência `EMAIL`, o e-mail de confirmação não pode ser apagado, e a preferência só muda para `EMAIL` se já houver e-mail (`400 DADOS_INVALIDOS`); o banco também garante isso com um CHECK.
+
 A resposta traz `alterado` (`false` se o valor já era esse) e `indicadoresRecalculados`: se a pesquisa já tinha indicadores calculados, corrigir uma taxa recalcula na hora. A retificação pelo próprio estabelecimento continua pelo formulário (`POST /api/formulario/:token/resposta`) enquanto a pesquisa estiver aberta.
 
 ### Painel de respondentes e reenvio de link (UC06 / UC07)
@@ -310,7 +316,8 @@ npm run dev              # http://localhost:5173
 Projeto-de-SI/
 ├── backend/                    # API Express.js + TypeScript + Prisma
 │   ├── prisma/
-│   │   └── schema.prisma       # fonte de verdade do banco (todos os modelos OTO)
+│   │   ├── schema.prisma       # fonte de verdade do banco (todos os modelos OTO)
+│   │   └── migrations/         # migrations versionadas (inclui índices parciais, CHECKs e views)
 │   ├── prisma/dados/           # inventário, RHC e parâmetros usados no seed
 │   ├── prisma/seed.ts          # npm run db:seed
 │   ├── src/
@@ -322,7 +329,6 @@ Projeto-de-SI/
 │   │   ├── modules/
 │   │   │   ├── auth/           # login do administrador
 │   │   │   ├── pesquisas/      # criar pesquisa e gerar links únicos
-│   │   │   └── formulario/     # formulário de resposta por link único
 │   │   │   ├── formulario/     # formulário de resposta por link único
 │   │   │   ├── indicadores/    # cálculo dos indicadores (calculo.ts) e rotas
 │   │   │   └── respostas/      # correção pelo admin e histórico
@@ -347,7 +353,7 @@ Projeto-de-SI/
 │   ├── vite.config.ts
 │   └── Dockerfile
 ├── database/
-│   └── schema.sql              # schema SQL de referência (Prisma é o ativo)
+│   └── schema.sql              # schema SQL de referência (não é executado; o banco vem das migrations)
 ├── docker-compose.yml
 └── README.md
 ```

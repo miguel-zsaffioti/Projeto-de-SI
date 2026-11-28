@@ -2,6 +2,9 @@
 -- Banco relacional: PostgreSQL
 -- Baseado no Documento de Casos de Uso, versao 01/11/2026.
 -- O inventario e carregado previamente; sua manutencao nao faz parte desta entrega.
+-- ATENCAO: arquivo de referencia. O banco usado pela aplicacao e criado pelas migrations
+-- do Prisma (backend/prisma/migrations), que reproduzem este schema, inclusive indices
+-- parciais, CHECKs e views. Ao mudar o modelo, altere o schema.prisma e gere uma migration.
 
 BEGIN;
 

@@ -114,8 +114,26 @@ export async function consultarResposta(respostaId: bigint) {
   return apresentarResposta(await buscarResposta(respostaId))
 }
 
+// Regra do formulário (RF03) e CHECK ck_resposta_email_boletim do banco: preferência E-mail exige o e-mail.
+function validarEmailDoBoletim(resposta: RespostaComDetalhes, correcao: Correcao) {
+  if (correcao.campo === 'emailConfirmacao' && correcao.valor === null && resposta.preferenciaBoletim === 'EMAIL') {
+    throw new ErroHttp(400, 'Dados inválidos', 'DADOS_INVALIDOS', [
+      {
+        campo: 'emailConfirmacao',
+        mensagem: 'Com a preferência E-mail, o e-mail de confirmação não pode ficar vazio. Altere a preferência antes.',
+      },
+    ])
+  }
+  if (correcao.campo === 'preferenciaBoletim' && correcao.valor === 'EMAIL' && !resposta.emailConfirmacao) {
+    throw new ErroHttp(400, 'Dados inválidos', 'DADOS_INVALIDOS', [
+      { campo: 'preferenciaBoletim', mensagem: 'Informe o e-mail de confirmação antes de mudar a preferência para E-mail.' },
+    ])
+  }
+}
+
 export async function corrigirCampo(respostaId: bigint, correcao: Correcao, administradorId: bigint) {
   const resposta = await buscarResposta(respostaId)
+  validarEmailDoBoletim(resposta, correcao)
   const alteracao = identificarAlteracao(resposta, correcao)
 
   if (!alteracao) {
