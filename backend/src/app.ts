@@ -8,6 +8,7 @@ import { pesquisasRouter } from './modules/pesquisas/pesquisas.routes'
 import { indicadoresRouter } from './modules/indicadores/indicadores.routes'
 import { respostasRouter } from './modules/respostas/respostas.routes'
 import { respondentesRouter } from './modules/respondentes/respondentes.routes'
+import { estabelecimentosRouter } from './modules/estabelecimentos/estabelecimentos.routes'
 
 export const app = express()
 
@@ -29,6 +30,7 @@ app.use('/api/pesquisas', pesquisasRouter)
 app.use('/api/pesquisas/:pesquisaId/indicadores', indicadoresRouter)
 app.use('/api/respostas', respostasRouter)
 app.use('/api/pesquisas/:pesquisaId/respondentes', respondentesRouter)
+app.use('/api/estabelecimentos', estabelecimentosRouter)
 
 app.use((_req: Request, res: Response) => {
   res.status(404).json({ erro: 'Rota não encontrada', codigo: 'ROTA_NAO_ENCONTRADA' })

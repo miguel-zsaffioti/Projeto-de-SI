@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client'
 import { ErroHttp, CampoInvalido } from '../../errors/ErroHttp'
 import { prisma } from '../../lib/prisma'
 import { calcularHashToken } from '../../lib/token'
+import { pesquisaAceitaRespostas } from '../../lib/situacaoPesquisa'
 import { DadosResposta } from './formulario.schemas'
 import { Alteracao, CAMPOS, registrarHistorico, textoOuNulo } from '../respostas/historico'
 
@@ -35,9 +36,7 @@ async function buscarConvite(token: string): Promise<ConviteComDetalhes> {
 }
 
 function garantirPesquisaAberta(convite: ConviteComDetalhes) {
-  const { status, prazoResposta } = convite.pesquisa
-
-  if (status !== 'ABERTA' || prazoResposta < new Date()) {
+  if (!pesquisaAceitaRespostas(convite.pesquisa)) {
     throw new ErroHttp(
       410,
       'O prazo desta pesquisa terminou. Para corrigir sua resposta, entre em contato com o OTO.',

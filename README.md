@@ -119,6 +119,18 @@ curl -X POST http://localhost:3001/api/auth/login \
   -d '{"email":"admin@oto.local","senha":"Admin@123"}'
 ```
 
+### Inventário de meios de hospedagem (RF08)
+
+Exige login. Somente leitura: o inventário é carregado pelo seed e não há cadastro nesta entrega.
+O estabelecimento é identificado por código interno + nome fantasia; o CNPJ não é usado (RN03).
+
+| Método | Rota | Descrição |
+|---|---|---|
+| GET | `/api/estabelecimentos` | Meios de hospedagem ativos (os que recebem a pesquisa), com contatos, UH e leitos, e o RHC |
+| GET | `/api/estabelecimentos?incluirInativos=true` | Inclui os inativos |
+
+Cada item traz `semEmail` e `semWhatsApp`, para a tela de Nova pesquisa avisar quem não receberá o e-mail automático (UC03 E1).
+
 ### Pesquisas e links únicos (UC02 / UC03)
 
 Rotas do administrador: exigem `Authorization: Bearer <token>` (sem token válido: `401 NAO_AUTENTICADO`).
@@ -126,8 +138,12 @@ Rotas do administrador: exigem `Authorization: Bearer <token>` (sem token válid
 | Método | Rota | Descrição |
 |---|---|---|
 | POST | `/api/pesquisas` | Cria a pesquisa e gera um link único para cada meio de hospedagem ativo do inventário |
-| GET | `/api/pesquisas` | Lista as pesquisas (mais recentes primeiro) com totais de períodos, convites e respondidos |
+| GET | `/api/pesquisas` | Lista as pesquisas (mais recentes primeiro) com os períodos (`id`, `nome`, datas, `tipoDado`) e totais de períodos, convites e respondidos |
 | GET | `/api/pesquisas/prazo-sugerido` | Prazo padrão de 5 dias úteis a partir de agora, para pré-preencher a tela |
+| GET | `/api/pesquisas/:pesquisaId` | Detalhe: períodos, quem criou, `aceitaRespostas` e resumo dos convites (pendentes, enviados, respondidos, com falha de e-mail) |
+| POST | `/api/pesquisas/:pesquisaId/encerrar` | Encerra a pesquisa antes do prazo (grava `ENCERRADA` e `encerradaEm`) |
+
+**Encerramento:** a pesquisa aceita respostas enquanto está `ABERTA` e dentro do prazo. Quando o prazo vence, a próxima consulta ao painel (`GET /api/pesquisas` ou `GET /api/pesquisas/:id`) grava `ENCERRADA` com `encerradaEm` igual ao prazo; não é preciso agendador. Encerrar de novo retorna `422 PESQUISA_JA_ENCERRADA`. Depois de encerrada, o formulário retorna `410 PESQUISA_ENCERRADA`, mas o administrador continua podendo corrigir campos (UC08 / RN10).
 
 Body do `POST /api/pesquisas`:
 
@@ -148,7 +164,16 @@ Body do `POST /api/pesquisas`:
 - `prazoResposta` é opcional: sem ele, vale 5 dias úteis após a abertura (hoje só sábado e domingo são dias não úteis; a regra está isolada em `backend/src/lib/diasUteis.ts`, onde dá para incluir feriados). Aceita `AAAA-MM-DD` (vale até 23:59:59 de Brasília desse dia) ou data e hora ISO, e precisa ser futuro.
 - Períodos que já existem (mesmo nome, datas e tipo de dado) são reaproveitados.
 
-Resposta `201`: `pesquisa` (com `periodos` e `ordemExibicao`), `totalConvites` e `convites[]` com `id`, `status` (`PENDENTE`), `estabelecimento` e `link` (`<BASE_URL>/responder/<token>`).
+Resposta `201`: `pesquisa` (com `periodos` e `ordemExibicao`), `totalConvites`, `envio` e `convites[]`.
+
+**Envio automático (UC03):** ao criar, o sistema envia o link por e-mail ao contato cadastrado de cada estabelecimento e prepara a mensagem pronta de WhatsApp para quem tem WhatsApp. Cada convite traz:
+
+- `status`: `ENVIADO` se o e-mail saiu, senão `PENDENTE`;
+- `link`: `<BASE_URL>/responder/<token>`;
+- `email`: `{ status: "ENVIADO", para }`, `{ status: "FALHOU", para, erro }` ou `{ status: "SEM_CONTATO" }` (UC03 E1: sem e-mail, fica só na lista de WhatsApp);
+- `whatsapp`: `{ status: "PREPARADO", numero, mensagem, linkWhatsApp }` (o admin clica e envia), `{ status: "CONTATO_INVALIDO", numero, erro }` ou `{ status: "SEM_CONTATO" }`.
+
+`envio` resume o lote: `smtpConfigurado`, `emailsEnviados`, `emailsComFalha`, `semEmail` e `mensagensWhatsApp`. Uma falha de e-mail não desfaz a criação: fica registrada como `FALHOU` (UC03 E2) e o admin reenvia pelo UC07. Sem SMTP configurado, a pesquisa é criada e todos os e-mails ficam `FALHOU` com o motivo.
 
 **Como o link é formado:** o token é um HMAC-SHA256 do par (id da pesquisa, id do estabelecimento) com o segredo `LINK_TOKEN_SECRET` (se não existir, usa o `JWT_SECRET`). O banco guarda só o hash do token (RNF03). Como o token é reproduzível, o reenvio (RN08) refaz o mesmo link com `gerarTokenConviteDeterministico(pesquisaId, estabelecimentoId, env.linkTokenSecret)` e `<BASE_URL>/responder/<token>`, sem gerar link novo. Cada convite é único por pesquisa e estabelecimento.
 
@@ -225,30 +250,46 @@ data da resposta. O reenvio mantém o mesmo link único do convite.
 | Método | Rota | Descrição |
 |---|---|---|
 | GET | `/api/pesquisas/:pesquisaId/respondentes` | Resumo e lista de respondentes/pendentes |
+| GET | `/api/pesquisas/:pesquisaId/respondentes?status=PENDENTES` | Só quem ainda não respondeu (UC06 passo 4). Também aceita `PENDENTE`, `ENVIADO` e `RESPONDIDO` |
 | POST | `/api/pesquisas/:pesquisaId/respondentes/reenviar` | Reenvia por e-mail ou prepara mensagem para WhatsApp |
 
-Body do reenvio:
+Cada item do painel traz o `status` gravado no banco (`PENDENTE` = nada saiu ainda, `ENVIADO`, `RESPONDIDO`),
+`respostaId` (para abrir a resposta e corrigir pelo UC08; `null` se não respondeu), `respondidoEm`, `ultimoEnvioEm`,
+`ultimaTentativa` (`canal`, `status`, `tentadoEm`, `erro`), `falhaNoEmail` e os contatos.
+O `resumo` traz `total`, `respondentes`, `pendentes` (não responderam), `enviados`, `naoEnviados` e `comFalhaNoEmail`.
+
+Body do reenvio (um dos formatos):
 
 ```json
-{
-  "conviteIds": ["1", "2"],
-  "canal": "EMAIL",
-  "tokens": {
-    "1": "token-original-do-convite",
-    "2": "outro-token-original"
-  }
-}
+{ "conviteIds": ["1", "2"], "canal": "EMAIL" }
+{ "todosPendentes": true, "canal": "WHATSAPP" }
 ```
 
-No canal `WHATSAPP`, a resposta inclui a mensagem pronta e uma URL `wa.me` com o texto
-preenchido para o administrador enviar. O token original não é persistido pelo sistema.
-Por isso, o reenvio recebe os tokens
-originais gerados na criação da pesquisa e valida cada um contra o hash armazenado
-antes de enviar.
+O link **não** é enviado pelo cliente: o servidor refaz o mesmo link único de cada convite
+(`gerarTokenConviteDeterministico`) e confere com o hash guardado antes de enviar (RN08).
+Só é possível reenviar com a pesquisa `ABERTA` e dentro do prazo (senão, `422 PESQUISA_ENCERRADA`).
+
+Cada item de `resultados` traz o próprio `status`, e um item com problema não interrompe o lote:
+
+| `status` | Quando |
+|---|---|
+| `ENVIADO` | E-mail aceito pelo SMTP |
+| `PREPARADO` | Mensagem de WhatsApp pronta: `mensagem`, `link` e `linkWhatsApp` (`wa.me` com o texto preenchido) |
+| `FALHOU` | O SMTP recusou; o motivo vai em `mensagem` e fica em `tentativa_envio.mensagem_erro` |
+| `SEM_CONTATO` | Sem contato do canal (ou WhatsApp inválido); `sugestaoCanal` indica o outro canal, se existir (UC07 E1) |
+| `JA_RESPONDEU` | O estabelecimento já respondeu; nada é enviado |
+| `LINK_INDISPONIVEL` | O link não pôde ser refeito (segredo dos links trocado) |
+
+`resumo` traz a contagem de cada status.
 
 Para e-mail, configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`,
 `SMTP_PASS` e `SMTP_FROM`. Sem SMTP configurado, a API retorna
 `503 SMTP_NAO_CONFIGURADO` em vez de registrar um falso envio.
+
+**Registro das tentativas:** cada envio vira uma linha em `tentativa_envio`. E-mail aceito pelo SMTP fica
+`ENVIADO` (com o id da mensagem em `identificador_provedor`) e o convite passa a `ENVIADO`. Se o SMTP recusar,
+a tentativa fica `FALHOU` com o motivo em `mensagem_erro`, o convite mantém o status e o lote continua
+para os próximos (cada item traz o próprio `status`). WhatsApp fica sempre `PREPARADO` (RN04).
 
 ### Indicadores (UC09)
 
@@ -328,6 +369,7 @@ Projeto-de-SI/
 │   │   ├── middlewares/        # autenticação do admin e tratamento de erros
 │   │   ├── modules/
 │   │   │   ├── auth/           # login do administrador
+│   │   │   ├── estabelecimentos/ # consulta do inventário (somente leitura)
 │   │   │   ├── pesquisas/      # criar pesquisa e gerar links únicos
 │   │   │   ├── formulario/     # formulário de resposta por link único
 │   │   │   ├── indicadores/    # cálculo dos indicadores (calculo.ts) e rotas

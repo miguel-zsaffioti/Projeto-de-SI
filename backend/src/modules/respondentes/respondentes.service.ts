@@ -1,18 +1,18 @@
 import { Prisma } from '@prisma/client'
-import nodemailer from 'nodemailer'
 import { ErroHttp } from '../../errors/ErroHttp'
 import { prisma } from '../../lib/prisma'
-import { calcularHashToken } from '../../lib/token'
-import { env } from '../../config/env'
+import { encerrarPesquisasVencidas, pesquisaAceitaRespostas } from '../../lib/situacaoPesquisa'
+import { smtpConfigurado } from '../../lib/email'
 import { DadosReenvio } from './respondentes.schemas'
-import { criarLinkWhatsApp, criarMensagemWhatsApp } from './respondentes.formatacao'
+import { contatoDoCanal, enviarConvitePorEmail, prepararWhatsApp, reconstruirLink } from '../envios/envios.service'
 
 const pesquisaComConvites = Prisma.validator<Prisma.PesquisaDefaultArgs>()({
   include: {
     convites: {
       include: {
         estabelecimento: { include: { contatos: true } },
-        resposta: { select: { enviadaEm: true } },
+        resposta: { select: { id: true, enviadaEm: true } },
+        tentativas: { orderBy: [{ tentadoEm: 'desc' }, { id: 'desc' }] },
       },
       orderBy: { estabelecimento: { nomeFantasia: 'asc' } },
     },
@@ -21,30 +21,30 @@ const pesquisaComConvites = Prisma.validator<Prisma.PesquisaDefaultArgs>()({
 
 type PesquisaComConvites = Prisma.PesquisaGetPayload<typeof pesquisaComConvites>
 
-function contatoDoCanal(convite: PesquisaComConvites['convites'][number], canal: DadosReenvio['canal']) {
-  const contato = convite.estabelecimento.contatos.find((item) => item.canal === canal)
-  if (!contato) {
-    throw new ErroHttp(
-      422,
-      `${convite.estabelecimento.nomeFantasia} não possui contato de ${canal === 'EMAIL' ? 'e-mail' : 'WhatsApp'}.`,
-      'CONTATO_NAO_ENCONTRADO',
-    )
-  }
-  return contato.valor
+function ultimaTentativa(convite: PesquisaComConvites['convites'][number], canal?: 'EMAIL' | 'WHATSAPP') {
+  const tentativa = convite.tentativas.find((item) => !canal || item.canal === canal)
+  return tentativa
+    ? { canal: tentativa.canal, status: tentativa.status, tentadoEm: tentativa.tentadoEm, erro: tentativa.mensagemErro }
+    : null
 }
 
 function apresentarConvite(convite: PesquisaComConvites['convites'][number]) {
-  const status = convite.resposta ? 'RESPONDIDO' : 'PENDENTE'
+  const ultimoEmail = ultimaTentativa(convite, 'EMAIL')
   return {
     id: convite.id.toString(),
     estabelecimento: {
       id: convite.estabelecimento.id.toString(),
+      codigoInterno: convite.estabelecimento.codigoInterno,
       nomeFantasia: convite.estabelecimento.nomeFantasia,
       tipoHospedagem: convite.estabelecimento.tipoHospedagem,
     },
-    status,
+    // Status gravado no banco: PENDENTE (nada saiu), ENVIADO (link enviado) ou RESPONDIDO.
+    status: convite.status,
+    respostaId: convite.resposta?.id.toString() ?? null,
     respondidoEm: convite.resposta?.enviadaEm ?? null,
     ultimoEnvioEm: convite.ultimoEnvioEm,
+    ultimaTentativa: ultimaTentativa(convite),
+    falhaNoEmail: convite.status !== 'RESPONDIDO' && ultimoEmail?.status === 'FALHOU',
     contatos: convite.estabelecimento.contatos.map(({ canal, valor, principal }) => ({ canal, valor, principal })),
   }
 }
@@ -55,93 +55,144 @@ async function buscarPesquisa(pesquisaId: bigint): Promise<PesquisaComConvites> 
   return pesquisa
 }
 
-export async function listarRespondentes(pesquisaId: bigint) {
+export type FiltroRespondentes = 'PENDENTES' | 'PENDENTE' | 'ENVIADO' | 'RESPONDIDO'
+
+export async function listarRespondentes(pesquisaId: bigint, filtro?: FiltroRespondentes) {
+  await encerrarPesquisasVencidas()
   const pesquisa = await buscarPesquisa(pesquisaId)
   const convites = pesquisa.convites.map(apresentarConvite)
+  const contar = (condicao: (convite: (typeof convites)[number]) => boolean) => convites.filter(condicao).length
+
+  // UC06 passo 4: "PENDENTES" = todos que ainda não responderam (enviados ou não).
+  const filtrados = !filtro
+    ? convites
+    : convites.filter(({ status }) => (filtro === 'PENDENTES' ? status !== 'RESPONDIDO' : status === filtro))
+
   return {
     pesquisa: {
       id: pesquisa.id.toString(),
       tipo: pesquisa.tipo,
       status: pesquisa.status,
       prazoResposta: pesquisa.prazoResposta,
+      encerradaEm: pesquisa.encerradaEm,
+      aceitaRespostas: pesquisaAceitaRespostas(pesquisa),
     },
     resumo: {
       total: convites.length,
-      respondentes: convites.filter(({ status }) => status === 'RESPONDIDO').length,
-      pendentes: convites.filter(({ status }) => status === 'PENDENTE').length,
+      respondentes: contar(({ status }) => status === 'RESPONDIDO'),
+      pendentes: contar(({ status }) => status !== 'RESPONDIDO'),
+      enviados: contar(({ status }) => status === 'ENVIADO'),
+      naoEnviados: contar(({ status }) => status === 'PENDENTE'),
+      comFalhaNoEmail: contar(({ falhaNoEmail }) => falhaNoEmail),
     },
-    respondentes: convites,
+    filtro: filtro ?? null,
+    respondentes: filtrados,
   }
 }
 
-function criarTransportador() {
-  if (!env.smtp.host || !env.smtp.user || !env.smtp.pass) {
+type Convite = PesquisaComConvites['convites'][number]
+type Canal = DadosReenvio['canal']
+
+const NOME_DO_CANAL: Record<Canal, string> = { EMAIL: 'e-mail', WHATSAPP: 'WhatsApp' }
+
+function outroCanal(canal: Canal): Canal {
+  return canal === 'EMAIL' ? 'WHATSAPP' : 'EMAIL'
+}
+
+// UC07 E1: sem o contato do canal escolhido, avisa e sugere o outro canal (se houver), sem travar o lote.
+function semContato(convite: Convite, canal: Canal, motivo?: string) {
+  const sugestao = contatoDoCanal(convite, outroCanal(canal)) ? outroCanal(canal) : null
+  const nome = convite.estabelecimento.nomeFantasia
+  const aviso = motivo ?? `${nome} não possui contato de ${NOME_DO_CANAL[canal]}.`
+  return {
+    status: 'SEM_CONTATO' as const,
+    sugestaoCanal: sugestao,
+    mensagem: sugestao ? `${aviso} Tente pelo ${NOME_DO_CANAL[sugestao]}.` : `${aviso} Não há outro contato cadastrado.`,
+  }
+}
+
+async function reenviarConvite(convite: Convite, canal: Canal, administradorId: bigint, prazoResposta: Date) {
+  const base = {
+    conviteId: convite.id.toString(),
+    estabelecimento: convite.estabelecimento.nomeFantasia,
+    canal,
+    sugestaoCanal: null as Canal | null,
+    link: null as string | null,
+    linkWhatsApp: null as string | null,
+  }
+
+  if (convite.resposta) {
+    return { ...base, status: 'JA_RESPONDEU' as const, mensagem: 'O estabelecimento já respondeu; nada foi enviado.' }
+  }
+
+  const link = reconstruirLink(convite)
+  if (!link) {
+    return {
+      ...base,
+      status: 'LINK_INDISPONIVEL' as const,
+      mensagem: 'Não foi possível refazer o link deste convite (o segredo dos links mudou ou o convite não foi criado pela API).',
+    }
+  }
+
+  if (canal === 'EMAIL') {
+    const envio = await enviarConvitePorEmail(convite, link, { administradorId, prazoResposta })
+    if (envio.status === 'SEM_CONTATO') return { ...base, ...semContato(convite, canal) }
+    if (envio.status === 'FALHOU') return { ...base, status: 'FALHOU' as const, mensagem: `Falha no envio para ${envio.para}: ${envio.erro}` }
+    return { ...base, status: 'ENVIADO' as const, mensagem: `Link enviado para ${envio.para}` }
+  }
+
+  const whatsapp = await prepararWhatsApp(convite, link, { administradorId, marcarComoEnviado: true })
+  if (whatsapp.status === 'SEM_CONTATO') return { ...base, ...semContato(convite, canal) }
+  if (whatsapp.status === 'CONTATO_INVALIDO') {
+    return { ...base, ...semContato(convite, canal, `O WhatsApp cadastrado (${whatsapp.numero}) é inválido.`) }
+  }
+  return { ...base, status: 'PREPARADO' as const, link, mensagem: whatsapp.mensagem, linkWhatsApp: whatsapp.linkWhatsApp }
+}
+
+export async function reenviarLinks(pesquisaId: bigint, administradorId: bigint, dados: DadosReenvio) {
+  const pesquisa = await buscarPesquisa(pesquisaId)
+  if (!pesquisaAceitaRespostas(pesquisa)) {
+    throw new ErroHttp(
+      422,
+      'A pesquisa está encerrada ou com o prazo vencido; não é possível reenviar o link.',
+      'PESQUISA_ENCERRADA',
+    )
+  }
+  if (dados.canal === 'EMAIL' && !smtpConfigurado()) {
     throw new ErroHttp(
       503,
       'Envio de e-mail indisponível. Configure SMTP_HOST, SMTP_USER e SMTP_PASS.',
       'SMTP_NAO_CONFIGURADO',
     )
   }
-  return nodemailer.createTransport({
-    host: env.smtp.host,
-    port: env.smtp.port,
-    secure: env.smtp.secure,
-    auth: { user: env.smtp.user, pass: env.smtp.pass },
-  })
-}
 
-async function enviarEmail(destinatario: string, nome: string, link: string) {
-  const transportador = criarTransportador()
-  await transportador.sendMail({
-    from: env.smtp.from,
-    to: destinatario,
-    subject: 'Link para responder a pesquisa do OTO',
-    text: `Olá, ${nome}. Responda à pesquisa do OTO pelo link: ${link}`,
-  })
-}
-
-export async function reenviarLinks(pesquisaId: bigint, administradorId: bigint, dados: DadosReenvio) {
-  const pesquisa = await buscarPesquisa(pesquisaId)
-  if (pesquisa.status !== 'ABERTA') {
-    throw new ErroHttp(422, 'Só é possível reenviar links de pesquisas abertas.', 'PESQUISA_ENCERRADA')
-  }
-
-  const ids = dados.conviteIds.map((id) => BigInt(id))
-  const convites = pesquisa.convites.filter((convite) => ids.includes(convite.id))
-  if (convites.length !== ids.length) {
-    throw new ErroHttp(400, 'Um ou mais convites não pertencem a esta pesquisa.', 'CONVITE_INVALIDO')
-  }
-  if (convites.some((convite) => convite.resposta)) {
-    throw new ErroHttp(422, 'Selecione apenas estabelecimentos pendentes.', 'RESPONDENTE_JA_RESPONDEU')
-  }
-
-  const resultados = []
-  for (const convite of convites) {
-    const contato = contatoDoCanal(convite, dados.canal)
-    const token = dados.tokens[convite.id.toString()]
-    if (!token || calcularHashToken(token) !== convite.tokenHash) {
-      throw new ErroHttp(422, `Token original ausente ou inválido para ${convite.estabelecimento.nomeFantasia}.`, 'TOKEN_INVALIDO')
+  let convites: Convite[]
+  if (dados.todosPendentes) {
+    convites = pesquisa.convites.filter((convite) => !convite.resposta)
+  } else {
+    const ids = dados.conviteIds!.map((id) => BigInt(id))
+    convites = pesquisa.convites.filter((convite) => ids.includes(convite.id))
+    if (convites.length !== new Set(ids).size) {
+      throw new ErroHttp(400, 'Um ou mais convites não pertencem a esta pesquisa.', 'CONVITE_INVALIDO')
     }
-    const link = `${env.baseUrl}/responder/${token}`
-    if (dados.canal === 'EMAIL') await enviarEmail(contato, convite.estabelecimento.nomeFantasia, link)
-    const mensagemWhatsApp =
-      dados.canal === 'WHATSAPP' ? criarMensagemWhatsApp(convite.estabelecimento.nomeFantasia, link) : null
-    const linkWhatsApp = mensagemWhatsApp ? criarLinkWhatsApp(contato, mensagemWhatsApp) : null
-
-    await prisma.$transaction([
-      prisma.tentativaEnvio.create({
-        data: { conviteId: convite.id, canal: dados.canal, status: dados.canal === 'EMAIL' ? 'ENVIADO' : 'PREPARADO', iniciadoPor: administradorId },
-      }),
-      prisma.convitePesquisa.update({ where: { id: convite.id }, data: { status: 'ENVIADO', ultimoEnvioEm: new Date() } }),
-    ])
-    resultados.push({
-      conviteId: convite.id.toString(),
-      estabelecimento: convite.estabelecimento.nomeFantasia,
-      canal: dados.canal,
-      link: dados.canal === 'WHATSAPP' ? link : undefined,
-      mensagem: mensagemWhatsApp ?? `Link enviado para ${contato}`,
-      linkWhatsApp,
-    })
   }
-  return { resultados }
+
+  const resultados: Awaited<ReturnType<typeof reenviarConvite>>[] = []
+  for (const convite of convites) {
+    resultados.push(await reenviarConvite(convite, dados.canal, administradorId, pesquisa.prazoResposta))
+  }
+
+  const contar = (status: string) => resultados.filter((item) => item.status === status).length
+  return {
+    resumo: {
+      total: resultados.length,
+      enviados: contar('ENVIADO'),
+      preparados: contar('PREPARADO'),
+      falhas: contar('FALHOU'),
+      semContato: contar('SEM_CONTATO'),
+      jaResponderam: contar('JA_RESPONDEU'),
+      linkIndisponivel: contar('LINK_INDISPONIVEL'),
+    },
+    resultados,
+  }
 }
