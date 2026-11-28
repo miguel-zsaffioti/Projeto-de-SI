@@ -71,6 +71,8 @@ export async function listarRespondentes(pesquisaId: bigint, filtro?: FiltroResp
   return {
     pesquisa: {
       id: pesquisa.id.toString(),
+      codigo: pesquisa.codigo,
+      titulo: pesquisa.titulo,
       tipo: pesquisa.tipo,
       status: pesquisa.status,
       prazoResposta: pesquisa.prazoResposta,
@@ -111,7 +113,7 @@ function semContato(convite: Convite, canal: Canal, motivo?: string) {
   }
 }
 
-async function reenviarConvite(convite: Convite, canal: Canal, administradorId: bigint, prazoResposta: Date) {
+async function reenviarConvite(convite: Convite, canal: Canal, administradorId: bigint, pesquisa: Pick<PesquisaComConvites, 'prazoResposta' | 'codigo' | 'titulo'>) {
   const base = {
     conviteId: convite.id.toString(),
     estabelecimento: convite.estabelecimento.nomeFantasia,
@@ -135,7 +137,7 @@ async function reenviarConvite(convite: Convite, canal: Canal, administradorId: 
   }
 
   if (canal === 'EMAIL') {
-    const envio = await enviarConvitePorEmail(convite, link, { administradorId, prazoResposta })
+    const envio = await enviarConvitePorEmail(convite, link, { administradorId, prazoResposta: pesquisa.prazoResposta, pesquisa })
     if (envio.status === 'SEM_CONTATO') return { ...base, ...semContato(convite, canal) }
     if (envio.status === 'FALHOU') return { ...base, status: 'FALHOU' as const, mensagem: `Falha no envio para ${envio.para}: ${envio.erro}` }
     return { ...base, status: 'ENVIADO' as const, mensagem: `Link enviado para ${envio.para}` }
@@ -179,7 +181,7 @@ export async function reenviarLinks(pesquisaId: bigint, administradorId: bigint,
 
   const resultados: Awaited<ReturnType<typeof reenviarConvite>>[] = []
   for (const convite of convites) {
-    resultados.push(await reenviarConvite(convite, dados.canal, administradorId, pesquisa.prazoResposta))
+    resultados.push(await reenviarConvite(convite, dados.canal, administradorId, pesquisa))
   }
 
   const contar = (status: string) => resultados.filter((item) => item.status === status).length

@@ -129,6 +129,7 @@ O estabelecimento é identificado por código interno + nome fantasia; o CNPJ n�
 | GET | `/api/estabelecimentos` | Meios de hospedagem ativos (os que recebem a pesquisa), com contatos, UH e leitos, e o RHC |
 | GET | `/api/estabelecimentos?incluirInativos=true` | Inclui os inativos |
 
+`tipoHospedagem`: `HOTEL`, `HOTEL_FAZENDA`, `RESORT`, `POUSADA`, `FLAT`, `HOSTEL` ou `OUTRO` (RF08). Hotel fazenda, flat e hostel entram só no RevPAR GERAL, como na planilha do OTO.
 Cada item traz `semEmail` e `semWhatsApp`, para a tela de Nova pesquisa avisar quem não receberá o e-mail automático (UC03 E1).
 
 ### Pesquisas e links únicos (UC02 / UC03)
@@ -158,6 +159,8 @@ Body do `POST /api/pesquisas`:
 }
 ```
 
+- `codigo` (opcional): número no padrão do OTO, `NNN/AA` (aceita `001-26`). Sem ele, o sistema usa o próximo número do ano de abertura (`001/26`, `002/26`...). Número repetido: `409 CODIGO_DUPLICADO`.
+- `titulo` (opcional, até 200 caracteres): sem ele, vira `PESQUISA TO <TIPO> <PERÍODOS>`, como nos formulários (ex.: `PESQUISA TO CONSOLIDADA DEZEMBRO 2025, NATAL 2025 E ANO NOVO 2025/2026`). Número e título aparecem nas listas, no formulário e no assunto do e-mail.
 - `tipo`: `CONSOLIDADA` ou `EXPECTATIVA`. `tipoDado` de cada período: `REALIZADO` ou `ESPERADO`.
 - Datas no formato `AAAA-MM-DD`; a data de fim pode ser igual à de início, mas não anterior. Não pode repetir o mesmo período na pesquisa.
 - `tipo` e `tipoDado` precisam combinar: `CONSOLIDADA` aceita só períodos `REALIZADO`, e `EXPECTATIVA` só `ESPERADO` (senão, `400` apontando `periodos.N.tipoDado`).
@@ -207,7 +210,7 @@ Body do POST:
 }
 ```
 
-- `preferenciaBoletim`: `NAO_QUERO`, `WHATSAPP`, `EMAIL` ou `OUTRO`. `emailConfirmacao` é obrigatório só com `EMAIL`.
+- `preferenciaBoletim`: `NAO_QUERO`, `WHATSAPP`, `EMAIL` ou `OUTRO`. `emailConfirmacao` é obrigatório só com `EMAIL`; `preferenciaBoletimOutro` (texto do "Outro:", até 200 caracteres) é obrigatório só com `OUTRO`. Com outra preferência, os dois são gravados vazios.
 - Uma taxa de 0 a 100 é obrigatória para cada período da pesquisa.
 - `201` na primeira resposta, `200` na retificação (`retificada: true`, `camposAlterados`).
 
@@ -248,6 +251,7 @@ Body do PATCH (um dos formatos):
 { "campo": "taxaOcupacao", "periodoId": "1", "valor": null }
 { "campo": "preferenciaBoletim", "valor": "EMAIL" }
 { "campo": "emailConfirmacao", "valor": "gerente@hotel.com" }
+{ "campo": "preferenciaBoletimOutro", "valor": "Pelo Instagram" }
 ```
 
 Com a preferência `EMAIL`, o e-mail de confirmação não pode ser apagado, e a preferência só muda para `EMAIL` se já houver e-mail (`400 DADOS_INVALIDOS`); o banco também garante isso com um CHECK.

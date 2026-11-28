@@ -26,6 +26,10 @@ export const respostaSchema = z
   .object({
     ocupacoes: z.array(ocupacaoSchema, { required_error: 'Informe a taxa de ocupação de cada período' }),
     preferenciaBoletim: preferenciaBoletimSchema,
+    preferenciaBoletimOutro: z.preprocess(
+      vazioParaUndefined,
+      z.string({ invalid_type_error: 'Texto inválido' }).trim().max(200, 'Use no máximo 200 caracteres').optional(),
+    ),
     emailConfirmacao: z.preprocess(
       vazioParaUndefined,
       z.string().trim().toLowerCase().email('Informe um e-mail válido').optional(),
@@ -35,8 +39,13 @@ export const respostaSchema = z
     path: ['emailConfirmacao'],
     message: 'Informe o e-mail para receber o boletim',
   })
+  .refine((dados) => dados.preferenciaBoletim !== 'OUTRO' || dados.preferenciaBoletimOutro, {
+    path: ['preferenciaBoletimOutro'],
+    message: 'Informe como prefere receber o boletim',
+  })
   .transform((dados) => ({
     ...dados,
+    preferenciaBoletimOutro: dados.preferenciaBoletim === 'OUTRO' ? dados.preferenciaBoletimOutro! : null,
     emailConfirmacao: dados.preferenciaBoletim === 'EMAIL' ? dados.emailConfirmacao! : null,
   }))
 

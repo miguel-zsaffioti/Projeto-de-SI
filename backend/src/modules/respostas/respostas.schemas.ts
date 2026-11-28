@@ -16,12 +16,16 @@ export const correcaoSchema = z.discriminatedUnion(
       valor: preferenciaBoletimSchema,
     }),
     z.object({
+      campo: z.literal('preferenciaBoletimOutro'),
+      valor: z.preprocess(vazioParaNulo, z.string().trim().max(200, 'Use no máximo 200 caracteres').nullable()),
+    }),
+    z.object({
       campo: z.literal('emailConfirmacao'),
       valor: z.preprocess(vazioParaNulo, z.string().trim().toLowerCase().email('Informe um e-mail válido').nullable()),
     }),
   ],
   {
-    errorMap: () => ({ message: 'O campo deve ser taxaOcupacao, preferenciaBoletim ou emailConfirmacao' }),
+    errorMap: () => ({ message: 'O campo deve ser taxaOcupacao, preferenciaBoletim, preferenciaBoletimOutro ou emailConfirmacao' }),
   },
 )
 

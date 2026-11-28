@@ -1,4 +1,5 @@
 import 'dotenv/config'
+import { randomUUID } from 'crypto'
 import { PrismaClient } from '@prisma/client'
 import { env } from '../src/config/env'
 import { calcularHashToken, gerarTokenConviteDeterministico } from '../src/lib/token'
@@ -37,6 +38,8 @@ export async function criarPesquisaDemo() {
 
   const pesquisa = await prisma.pesquisa.create({
     data: {
+      codigo: `DEMO-${randomUUID().slice(0, 8)}`,
+      titulo: 'PESQUISA TO CONSOLIDADA OUTUBRO/2026 E FERIADO DE FINADOS 2026 (DEMONSTRAÇÃO)',
       tipo: 'CONSOLIDADA',
       criadaPor: administrador.id,
       prazoResposta: new Date(Date.now() + SETE_DIAS_EM_MS),

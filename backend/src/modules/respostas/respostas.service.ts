@@ -45,6 +45,7 @@ function apresentarResposta(resposta: RespostaComDetalhes) {
     enviadaEm: resposta.enviadaEm,
     atualizadaEm: resposta.atualizadaEm,
     preferenciaBoletim: resposta.preferenciaBoletim,
+    preferenciaBoletimOutro: resposta.preferenciaBoletimOutro,
     emailConfirmacao: resposta.emailConfirmacao,
     ocupacoes: resposta.ocupacoes.map((ocupacao) => ({
       periodoId: ocupacao.periodoId.toString(),
@@ -203,7 +204,7 @@ export async function listarRespostas(filtro: FiltroRespostas) {
       where,
       include: {
         ...respostaComDetalhes.include,
-        convite: { include: { estabelecimento: true, pesquisa: { select: { tipo: true, status: true } } } },
+        convite: { include: { estabelecimento: true, pesquisa: { select: { codigo: true, tipo: true, status: true } } } },
         _count: { select: { historico: true } },
       },
       orderBy: [{ atualizadaEm: 'desc' }, { id: 'desc' }],
@@ -220,7 +221,12 @@ export async function listarRespostas(filtro: FiltroRespostas) {
       const camposExcluidos = resposta.ocupacoes.filter((ocupacao) => ocupacao.taxaOcupacao === null).length
       return {
         ...apresentarResposta(resposta),
-        pesquisa: { id: resposta.pesquisaId.toString(), tipo: resposta.convite.pesquisa.tipo, status: resposta.convite.pesquisa.status },
+        pesquisa: {
+          id: resposta.pesquisaId.toString(),
+          codigo: resposta.convite.pesquisa.codigo,
+          tipo: resposta.convite.pesquisa.tipo,
+          status: resposta.convite.pesquisa.status,
+        },
         status: camposExcluidos > 0 ? ('EXCLUIDO' as const) : ('COMPLETA' as const),
         camposExcluidos,
         totalAlteracoes: resposta._count.historico,
@@ -260,7 +266,7 @@ export async function listarHistoricoGeral(filtro: FiltroHistorico) {
           select: {
             id: true,
             pesquisaId: true,
-            convite: { select: { estabelecimento: { select: { id: true, nomeFantasia: true } }, pesquisa: { select: { tipo: true } } } },
+            convite: { select: { estabelecimento: { select: { id: true, nomeFantasia: true } }, pesquisa: { select: { codigo: true, tipo: true } } } },
           },
         },
       },
@@ -281,7 +287,11 @@ export async function listarHistoricoGeral(filtro: FiltroHistorico) {
       administrador: item.administrador ? { id: item.administrador.id.toString(), nome: item.administrador.nome } : null,
       acao: descreverAcao(item),
       respostaId: item.resposta.id.toString(),
-      pesquisa: { id: item.resposta.pesquisaId.toString(), tipo: item.resposta.convite.pesquisa.tipo },
+      pesquisa: {
+        id: item.resposta.pesquisaId.toString(),
+        codigo: item.resposta.convite.pesquisa.codigo,
+        tipo: item.resposta.convite.pesquisa.tipo,
+      },
       estabelecimento: {
         id: item.resposta.convite.estabelecimento.id.toString(),
         nomeFantasia: item.resposta.convite.estabelecimento.nomeFantasia,

@@ -49,8 +49,27 @@ const prazoRespostaSchema = z.preprocess(
     .optional(),
 )
 
+// Número no padrão do OTO: "001/26" (aceita também "001-26" e "1/26").
+const codigoSchema = z.preprocess(
+  vazioParaUndefined,
+  z
+    .string({ invalid_type_error: 'Número inválido' })
+    .trim()
+    .regex(/^\d{1,3}[/-]\d{2}$/, 'Use o formato NNN/AA (ex.: 001/26)')
+    .transform((valor) => {
+      const [numero, ano] = valor.split(/[/-]/)
+      return `${numero.padStart(3, '0')}/${ano}`
+    })
+    .optional(),
+)
+
 export const criarPesquisaSchema = z
   .object({
+    codigo: codigoSchema,
+    titulo: z.preprocess(
+      vazioParaUndefined,
+      z.string({ invalid_type_error: 'Título inválido' }).trim().max(200, 'O título deve ter no máximo 200 caracteres').optional(),
+    ),
     tipo: z.enum(['CONSOLIDADA', 'EXPECTATIVA'], {
       required_error: 'Escolha o tipo da pesquisa',
       invalid_type_error: 'Tipo de pesquisa inválido',

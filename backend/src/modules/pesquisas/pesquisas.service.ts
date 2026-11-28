@@ -1,8 +1,8 @@
-import { PeriodoReferencia, Pesquisa } from '@prisma/client'
+import { PeriodoReferencia, Pesquisa, Prisma } from '@prisma/client'
 import { env } from '../../config/env'
 import { ErroHttp } from '../../errors/ErroHttp'
 import { prisma } from '../../lib/prisma'
-import { calcularPrazoPadrao } from '../../lib/prazo'
+import { calcularPrazoPadrao, diaNoBrasil } from '../../lib/prazo'
 import { encerrarPesquisasVencidas, pesquisaAceitaRespostas } from '../../lib/situacaoPesquisa'
 import { calcularHashToken, gerarTokenConviteDeterministico } from '../../lib/token'
 import { smtpConfigurado } from '../../lib/email'
@@ -16,6 +16,8 @@ function formatarData(data: Date): string {
 function apresentarPesquisa(pesquisa: Pesquisa) {
   return {
     id: pesquisa.id.toString(),
+    codigo: pesquisa.codigo,
+    titulo: pesquisa.titulo,
     tipo: pesquisa.tipo,
     status: pesquisa.status,
     abertaEm: pesquisa.abertaEm,
@@ -32,6 +34,21 @@ function apresentarPeriodo({ periodo, ordemExibicao }: { periodo: PeriodoReferen
     tipoDado: periodo.tipoDado,
     ordemExibicao,
   }
+}
+
+// Próximo número do ano de abertura (horário de Brasília): 001/26, 002/26...
+async function proximoCodigo(tx: Prisma.TransactionClient, abertura: Date) {
+  const ano = diaNoBrasil(abertura).slice(2, 4)
+  const existentes = await tx.pesquisa.findMany({ where: { codigo: { endsWith: `/${ano}` } }, select: { codigo: true } })
+  const maior = Math.max(0, ...existentes.map(({ codigo }) => Number(codigo.split('/')[0]) || 0))
+  return `${String(maior + 1).padStart(3, '0')}/${ano}`
+}
+
+// Título padrão no estilo dos formulários do OTO: "PESQUISA TO CONSOLIDADA DEZEMBRO 2025 E NATAL 2025".
+function tituloPadrao(dados: DadosCriarPesquisa) {
+  const nomes = dados.periodos.map(({ nome }) => nome.toUpperCase())
+  const lista = nomes.length > 1 ? `${nomes.slice(0, -1).join(', ')} E ${nomes[nomes.length - 1]}` : nomes[0]
+  return `PESQUISA TO ${dados.tipo} ${lista}`.slice(0, 200)
 }
 
 export function sugerirPrazo() {
@@ -77,8 +94,16 @@ export async function criarPesquisa(administradorId: bigint, dados: DadosCriarPe
       periodos.push({ periodo, ordemExibicao: indice + 1 })
     }
 
+    if (dados.codigo && (await tx.pesquisa.findUnique({ where: { codigo: dados.codigo } }))) {
+      throw new ErroHttp(409, `Já existe uma pesquisa com o número ${dados.codigo}.`, 'CODIGO_DUPLICADO', [
+        { campo: 'codigo', mensagem: 'Número já usado' },
+      ])
+    }
+
     const pesquisa = await tx.pesquisa.create({
       data: {
+        codigo: dados.codigo ?? (await proximoCodigo(tx, abertura)),
+        titulo: dados.titulo ?? tituloPadrao(dados),
         tipo: dados.tipo,
         criadaPor: administradorId,
         abertaEm: abertura,
@@ -118,7 +143,7 @@ export async function criarPesquisa(administradorId: bigint, dados: DadosCriarPe
     const convite = convites.find(({ estabelecimentoId }) => estabelecimentoId === estabelecimento.id)!
     const paraEnvio = { ...convite, estabelecimento }
     const link = montarLink(token)
-    const email = await enviarConvitePorEmail(paraEnvio, link, { administradorId, prazoResposta })
+    const email = await enviarConvitePorEmail(paraEnvio, link, { administradorId, prazoResposta, pesquisa })
     const whatsapp = await prepararWhatsApp(paraEnvio, link, { administradorId, marcarComoEnviado: false })
     envios.push({ convite, estabelecimento, link, email, whatsapp })
   }

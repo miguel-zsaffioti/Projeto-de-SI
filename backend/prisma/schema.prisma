@@ -39,6 +39,7 @@ enum TipoDadoPeriodo {
 
 enum TipoHospedagem {
   HOTEL
+  HOTEL_FAZENDA
   RESORT
   POUSADA
   FLAT
@@ -199,8 +200,11 @@ model InventarioRhc {
 // 3. Pesquisas e períodos
 // =============================================================================
 
+// codigo segue a numeração do OTO nos formulários: "NNN/AA" (ex.: 001/26), sequencial por ano de abertura.
 model Pesquisa {
   id            BigInt         @id @default(autoincrement())
+  codigo        String         @unique @db.VarChar(20)
+  titulo        String         @db.VarChar(200)
   tipo          TipoPesquisa
   status        StatusPesquisa @default(ABERTA)
   criadaPor     BigInt         @map("criada_por")
@@ -302,6 +306,8 @@ model RespostaPesquisa {
   enviadaEm         DateTime           @default(now()) @map("enviada_em") @db.Timestamptz()
   atualizadaEm      DateTime           @default(now()) @map("atualizada_em") @db.Timestamptz()
   preferenciaBoletim PreferenciaBoletim @map("preferencia_boletim")
+  // Texto da opção "Outro:" do formulário (como prefere receber o boletim).
+  preferenciaBoletimOutro String?       @map("preferencia_boletim_outro") @db.VarChar(200)
   emailConfirmacao   String?            @map("email_confirmacao") @db.VarChar(254)
 
   convite   ConvitePesquisa    @relation(fields: [conviteId], references: [id])

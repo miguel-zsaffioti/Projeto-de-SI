@@ -54,6 +54,7 @@ function apresentarResposta(resposta: RespostaComOcupacoes) {
     enviadaEm: resposta.enviadaEm,
     atualizadaEm: resposta.atualizadaEm,
     preferenciaBoletim: resposta.preferenciaBoletim,
+    preferenciaBoletimOutro: resposta.preferenciaBoletimOutro,
     emailConfirmacao: resposta.emailConfirmacao,
     ocupacoes: resposta.ocupacoes.map((ocupacao) => ({
       periodoId: ocupacao.periodoId.toString(),
@@ -66,6 +67,8 @@ function apresentarFormulario(convite: ConviteComDetalhes) {
   return {
     estabelecimento: { nomeFantasia: convite.estabelecimento.nomeFantasia },
     pesquisa: {
+      codigo: convite.pesquisa.codigo,
+      titulo: convite.pesquisa.titulo,
       tipo: convite.pesquisa.tipo,
       prazoResposta: convite.pesquisa.prazoResposta,
     },
@@ -113,6 +116,7 @@ async function registrarNovaResposta(tx: Transacao, convite: ConviteComDetalhes,
       estabelecimentoId: convite.estabelecimentoId,
       conviteId: convite.id,
       preferenciaBoletim: dados.preferenciaBoletim,
+      preferenciaBoletimOutro: dados.preferenciaBoletimOutro,
       emailConfirmacao: dados.emailConfirmacao,
       ocupacoes: {
         createMany: {
@@ -140,6 +144,14 @@ function compararCamposDaResposta(anterior: RespostaComOcupacoes, dados: DadosRe
       campoAlterado: CAMPOS.preferenciaBoletim,
       valorAnterior: anterior.preferenciaBoletim,
       valorNovo: dados.preferenciaBoletim,
+    })
+  }
+
+  if (anterior.preferenciaBoletimOutro !== dados.preferenciaBoletimOutro) {
+    alteracoes.push({
+      campoAlterado: CAMPOS.preferenciaBoletimOutro,
+      valorAnterior: anterior.preferenciaBoletimOutro,
+      valorNovo: dados.preferenciaBoletimOutro,
     })
   }
 
@@ -191,6 +203,7 @@ async function retificarResposta(tx: Transacao, convite: ConviteComDetalhes, dad
     where: { id: anterior.id },
     data: {
       preferenciaBoletim: dados.preferenciaBoletim,
+      preferenciaBoletimOutro: dados.preferenciaBoletimOutro,
       emailConfirmacao: dados.emailConfirmacao,
       atualizadaEm: new Date(),
     },

@@ -46,12 +46,12 @@ export function contatoDoCanal(convite: ConviteParaEnvio, canal: CanalEnvio): st
   return (contatos.find((contato) => contato.principal) ?? contatos[0])?.valor ?? null
 }
 
-function textoDoEmail(nome: string, link: string, prazoResposta: Date) {
+function textoDoEmail(nome: string, link: string, prazoResposta: Date, pesquisa: DadosPesquisaEnvio) {
   const prazo = prazoResposta.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' })
   return [
     `Olá, ${nome}.`,
     '',
-    'O Observatório de Turismo de Olímpia (OTO) convida você a responder a pesquisa de Taxa de Ocupação.',
+    `O Observatório de Turismo de Olímpia (OTO) convida você a responder a pesquisa ${pesquisa.codigo} - ${pesquisa.titulo}.`,
     `Responda pelo link abaixo até ${prazo}:`,
     link,
     '',
@@ -64,7 +64,14 @@ function mensagemDeErro(erro: unknown): string {
   return texto.slice(0, 1000)
 }
 
-type Opcoes = { administradorId?: bigint; prazoResposta: Date; db?: Prisma.TransactionClient | typeof prisma }
+export type DadosPesquisaEnvio = { codigo: string; titulo: string }
+
+type Opcoes = {
+  administradorId?: bigint
+  prazoResposta: Date
+  pesquisa: DadosPesquisaEnvio
+  db?: Prisma.TransactionClient | typeof prisma
+}
 
 export async function enviarConvitePorEmail(convite: ConviteParaEnvio, link: string, opcoes: Opcoes): Promise<ResultadoEmail> {
   const para = contatoDoCanal(convite, 'EMAIL')
@@ -74,8 +81,8 @@ export async function enviarConvitePorEmail(convite: ConviteParaEnvio, link: str
   try {
     const identificadorProvedor = await enviarEmail({
       para,
-      assunto: 'Pesquisa de Taxa de Ocupação - OTO',
-      texto: textoDoEmail(convite.estabelecimento.nomeFantasia, link, opcoes.prazoResposta),
+      assunto: `${opcoes.pesquisa.codigo} - Pesquisa Taxa de Ocupação - OTO`,
+      texto: textoDoEmail(convite.estabelecimento.nomeFantasia, link, opcoes.prazoResposta, opcoes.pesquisa),
     })
     const agora = new Date()
     await db.tentativaEnvio.create({
@@ -109,7 +116,7 @@ export async function enviarConvitePorEmail(convite: ConviteParaEnvio, link: str
 export async function prepararWhatsApp(
   convite: ConviteParaEnvio,
   link: string,
-  opcoes: Omit<Opcoes, 'prazoResposta'> & { marcarComoEnviado: boolean },
+  opcoes: Omit<Opcoes, 'prazoResposta' | 'pesquisa'> & { marcarComoEnviado: boolean },
 ): Promise<ResultadoWhatsApp> {
   const numero = contatoDoCanal(convite, 'WHATSAPP')
   if (!numero) return { status: 'SEM_CONTATO' }

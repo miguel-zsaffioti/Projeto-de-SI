@@ -3,6 +3,7 @@ import { Prisma, TipoAutorAlteracao } from '@prisma/client'
 export const CAMPOS = {
   taxaOcupacao: 'taxa_ocupacao',
   preferenciaBoletim: 'preferencia_boletim',
+  preferenciaBoletimOutro: 'preferencia_boletim_outro',
   emailConfirmacao: 'email_confirmacao',
 } as const
 
