@@ -2,6 +2,12 @@ import { z } from 'zod'
 
 export const TAMANHO_MAXIMO_CSV = 5 * 1024 * 1024
 
+const DATA = /^\d{4}-\d{2}-\d{2}$/
+const dataValida = (texto: string) => {
+  const data = new Date(`${texto}T00:00:00Z`)
+  return !Number.isNaN(data.getTime()) && data.toISOString().slice(0, 10) === texto
+}
+
 // O front lê o arquivo .csv (FileReader.readAsText) e envia o texto: não há upload multipart.
 export const enviarPlanilhaSchema = z.object({
   nomeArquivo: z
@@ -25,6 +31,20 @@ export const confirmarImportacaoSchema = z.object({
     .record(
       z.string().regex(/^[A-Z]{1,3}$/, 'Use a letra da coluna do período (ex.: D)'),
       z.enum(['SUBSTITUIR', 'IGNORAR'], { invalid_type_error: 'Use SUBSTITUIR ou IGNORAR' }),
+    )
+    .default({}),
+  // Datas dos períodos que a planilha não traz (feriados e eventos da aba ACUMULADO), por coluna:
+  // { "F": { "dataInicio": "2025-12-24", "dataFim": "2025-12-28" } }. Também corrige as datas de um mês.
+  datas: z
+    .record(
+      z.string().regex(/^[A-Z]{1,3}$/, 'Use a letra da coluna do período (ex.: F)'),
+      z
+        .object({
+          dataInicio: z.string({ required_error: 'Informe a data de início' }).regex(DATA, 'Use a data no formato AAAA-MM-DD'),
+          dataFim: z.string({ required_error: 'Informe a data de fim' }).regex(DATA, 'Use a data no formato AAAA-MM-DD'),
+        })
+        .refine((datas) => dataValida(datas.dataInicio) && dataValida(datas.dataFim), 'Data inexistente')
+        .refine((datas) => datas.dataFim >= datas.dataInicio, 'A data de fim não pode ser anterior à de início'),
     )
     .default({}),
 })

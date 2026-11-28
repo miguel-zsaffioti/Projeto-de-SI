@@ -47,25 +47,50 @@ function converterEmLinhas(resultado: ResultadoCalculo): LinhaIndicador[] {
     linha('COBERTURA_LEITOS', cobertura.percentualLeitos, '%'),
     linha('ESTABELECIMENTOS_RESPONDENTES', cobertura.estabelecimentosRespondentes, 'estabelecimentos'),
     linha('LEITOS_RESPONDENTES', cobertura.leitosRespondentes, 'leitos'),
+    ...(cobertura.leitosReais
+      ? [
+          linha('COBERTURA_LEITOS_REAIS', cobertura.leitosReais.percentual, '%'),
+          linha('LEITOS_REAIS_RESPONDENTES', cobertura.leitosReais.respondentes, 'leitos'),
+        ]
+      : []),
     ...Object.entries(resultado.faixasOcupacao).map(([faixa, quantidade]) =>
       linha('ESTABELECIMENTOS_POR_FAIXA', quantidade, 'estabelecimentos', faixa),
+    ),
+    ...Object.entries(resultado.faixasOcupacaoPercentual).map(([faixa, percentual]) =>
+      linha('ESTABELECIMENTOS_POR_FAIXA_PERCENTUAL', percentual, '%', faixa),
+    ),
+    ...Object.entries(resultado.faixasLeitosPercentual ?? {}).map(([faixa, percentual]) =>
+      linha('LEITOS_REAIS_POR_FAIXA_PERCENTUAL', percentual, '%', faixa),
     ),
     ...Object.entries(resultado.taxaOcupacaoPorCategoria).map(([categoria, taxa]) =>
       linha('TAXA_OCUPACAO_POR_TIPO', taxa, '%', categoria),
     ),
     ...resultado.revpar.flatMap((item) => [
       linha(`REVPAR_${item.metodo}`, item.revpar, 'R$', item.categoria),
-      linha(`RECEITA_ESTIMADA_${item.metodo}`, item.receitaEstimada, 'R$', item.categoria),
+      ...(item.receitaEstimada === null
+        ? []
+        : [linha(`RECEITA_ESTIMADA_${item.metodo}`, item.receitaEstimada, 'R$', item.categoria)]),
     ]),
   ]
 }
 
 function descreverPendencias(resultado: ResultadoCalculo): string | null {
-  if (resultado.revparPendentes.length === 0) {
-    return null
+  const mensagens: string[] = []
+
+  if (resultado.revparPendentes.length > 0) {
+    const pendentes = resultado.revparPendentes.map(({ categoria, metodo }) => `${categoria} (${metodo})`)
+    mensagens.push(`RevPAR pendente por falta de diária média: ${pendentes.join(', ')}`)
   }
-  const pendentes = resultado.revparPendentes.map(({ categoria, metodo }) => `${categoria} (${metodo})`)
-  return `RevPAR pendente por falta de diária média: ${pendentes.join(', ')}`
+  if (resultado.receitaGeralPendente.length > 0) {
+    mensagens.push(
+      `Receita GERAL pendente (${resultado.receitaGeralPendente.join(', ')}): ela é a soma de HOTEL, RESORT e POUSADA e falta a diária média de algum desses tipos`,
+    )
+  }
+  if (!resultado.cobertura.leitosReais) {
+    mensagens.push('Cobertura por leitos reais não calculada: falta o total de leitos reais no inventário')
+  }
+
+  return mensagens.length > 0 ? mensagens.join('. ') : null
 }
 
 async function buscarPesquisa(pesquisaId: bigint) {
@@ -99,6 +124,7 @@ async function carregarInventario(): Promise<MeioHospedagem[]> {
     totalUh: item.totalUh,
     leitosMinPorUh: item.leitosMinPorUh!.toNumber(),
     leitosMaxPorUh: item.leitosMaxPorUh!.toNumber(),
+    totalLeitos: item.totalLeitos,
   }))
 }
 
@@ -113,6 +139,7 @@ async function carregarRhc() {
     totalUh: rhc.totalUh,
     leitosMinPorUh: rhc.leitosMinPorUh.toNumber(),
     leitosMaxPorUh: rhc.leitosMaxPorUh.toNumber(),
+    totalLeitos: rhc.totalLeitos,
   }
 }
 
@@ -136,6 +163,24 @@ async function carregarParametrosAtivos() {
   return { id: conjunto.id, percentualDayUse: conjunto.percentualDayUse.toNumber(), diariasMedias }
 }
 
+// Diária própria do período (DiariaMediaPeriodo) no lugar da padrão dos parâmetros, tipo a tipo.
+async function diariasDoPeriodo(periodoId: bigint, padrao: DiariaMedia[]) {
+  const proprias = await prisma.diariaMediaPeriodo.findMany({ where: { periodoId } })
+  const usadas = new Map<string, DiariaMedia & { origem: 'PERIODO' | 'PARAMETROS' }>()
+  for (const item of padrao) {
+    usadas.set(`${item.categoria}:${item.metodo}`, { ...item, origem: 'PARAMETROS' })
+  }
+  for (const item of proprias) {
+    usadas.set(`${item.categoria}:${item.metodo}`, {
+      categoria: item.categoria,
+      metodo: item.metodo,
+      valor: item.valorDiariaMedia.toNumber(),
+      origem: 'PERIODO',
+    })
+  }
+  return [...usadas.values()]
+}
+
 async function carregarTaxasInformadas(pesquisaId: bigint) {
   const ocupacoes = await prisma.respostaOcupacao.findMany({
     where: { pesquisaId, taxaOcupacao: { not: null } },
@@ -151,7 +196,7 @@ async function carregarTaxasInformadas(pesquisaId: bigint) {
 
 function apresentarExecucao(execucao: ExecucaoComIndicadores | null) {
   if (!execucao) {
-    return { execucaoId: null, status: null, calculadoEm: null, mensagem: null, indicadores: [] }
+    return { execucaoId: null, status: null, calculadoEm: null, mensagem: null, diariasMediasUsadas: null, indicadores: [] }
   }
 
   return {
@@ -159,6 +204,7 @@ function apresentarExecucao(execucao: ExecucaoComIndicadores | null) {
     status: execucao.status,
     calculadoEm: execucao.calculadoEm,
     mensagem: execucao.mensagemErro,
+    diariasMediasUsadas: execucao.diariasMediasUsadas,
     indicadores: execucao.indicadores.map((indicador) => ({
       codigo: indicador.codigoIndicador,
       dimensao: indicador.chaveDimensao,
@@ -195,16 +241,17 @@ export async function calcularIndicadoresDaPesquisa(pesquisaId: bigint, administ
   const periodos = []
 
   for (const { periodo } of pesquisa.periodos) {
+    const diariasMedias = await diariasDoPeriodo(periodo.id, parametros.diariasMedias)
     const entrada: EntradaCalculo = {
       diarias: contarDiarias(periodo.dataInicio, periodo.dataFim),
       meiosHospedagem,
       rhc,
       percentualDayUse: parametros.percentualDayUse,
-      diariasMedias: parametros.diariasMedias,
+      diariasMedias,
       respostas: taxasInformadas.filter((taxa) => taxa.periodoId === periodo.id),
     }
 
-    const execucao = await registrarExecucao(pesquisaId, periodo.id, parametros.id, administradorId, entrada)
+    const execucao = await registrarExecucao(pesquisaId, periodo.id, parametros.id, administradorId, entrada, diariasMedias)
     periodos.push({ periodo: apresentarPeriodo(periodo), ...apresentarExecucao(execucao) })
   }
 
@@ -217,8 +264,15 @@ async function registrarExecucao(
   conjuntoParametrosId: bigint,
   executadoPor: bigint,
   entrada: EntradaCalculo,
+  diariasMediasUsadas: (DiariaMedia & { origem: string })[],
 ) {
-  const dadosExecucao = { pesquisaId, periodoId, conjuntoParametrosId, executadoPor }
+  const dadosExecucao = {
+    pesquisaId,
+    periodoId,
+    conjuntoParametrosId,
+    executadoPor,
+    diariasMediasUsadas: diariasMediasUsadas as Prisma.InputJsonValue,
+  }
 
   let resultado: ResultadoCalculo
   try {

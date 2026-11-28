@@ -24,6 +24,7 @@ export async function listarEstabelecimentos({ incluirInativos = false } = {}) {
       leitosMinPorUh: leitosMin,
       leitosMaxPorUh: leitosMax,
       leitosMedios: leitosMin === null || leitosMax === null ? null : (item.totalUh * (leitosMin + leitosMax)) / 2,
+      totalLeitos: item.totalLeitos,
       ativo: item.ativo,
       contatos: item.contatos.map(({ canal, valor, principal }) => ({ canal, valor, principal })),
       semEmail: !item.contatos.some(({ canal }) => canal === 'EMAIL'),
@@ -34,12 +35,17 @@ export async function listarEstabelecimentos({ incluirInativos = false } = {}) {
   return {
     total: itens.length,
     totalUh: itens.reduce((soma, item) => soma + item.totalUh, 0),
+    // Soma só quando todos têm os leitos reais; senão os números enganariam.
+    totalLeitos: itens.every((item) => item.totalLeitos !== null)
+      ? itens.reduce((soma, item) => soma + (item.totalLeitos ?? 0), 0)
+      : null,
     estabelecimentos: itens,
     rhc: rhc
       ? {
           totalUh: rhc.totalUh,
           leitosMinPorUh: rhc.leitosMinPorUh.toNumber(),
           leitosMaxPorUh: rhc.leitosMaxPorUh.toNumber(),
+          totalLeitos: rhc.totalLeitos,
           atualizadoEm: rhc.atualizadoEm,
         }
       : null,

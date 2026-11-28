@@ -46,6 +46,7 @@ CREATE TABLE estabelecimento (
     total_uh                INTEGER NOT NULL CHECK (total_uh >= 0),
     leitos_min_por_uh       NUMERIC(7,2),
     leitos_max_por_uh       NUMERIC(7,2),
+    total_leitos            INTEGER CHECK (total_leitos >= 0),
     ativo                   BOOLEAN NOT NULL DEFAULT TRUE,
     atualizado_em           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT ck_estabelecimento_leitos
@@ -75,6 +76,7 @@ CREATE TABLE inventario_rhc (
     total_uh                INTEGER NOT NULL CHECK (total_uh >= 0),
     leitos_min_por_uh       NUMERIC(7,2) NOT NULL CHECK (leitos_min_por_uh >= 0),
     leitos_max_por_uh       NUMERIC(7,2) NOT NULL,
+    total_leitos            INTEGER CHECK (total_leitos >= 0),
     atualizado_em           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT ck_rhc_leitos CHECK (leitos_max_por_uh >= leitos_min_por_uh)
 );
@@ -240,6 +242,17 @@ CREATE TABLE parametro_diaria_media (
     PRIMARY KEY (conjunto_parametros_id, categoria, metodo)
 );
 
+-- Diaria media propria de um periodo; quando existe, vale no lugar da diaria dos parametros ativos.
+CREATE TABLE diaria_media_periodo (
+    periodo_id              BIGINT NOT NULL REFERENCES periodo_referencia(id) ON DELETE CASCADE,
+    categoria               categoria_diaria NOT NULL,
+    metodo                  metodo_diaria NOT NULL,
+    valor_diaria_media      NUMERIC(12,2) NOT NULL CHECK (valor_diaria_media >= 0),
+    atualizado_por          BIGINT NOT NULL REFERENCES administrador(id),
+    atualizado_em           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (periodo_id, categoria, metodo)
+);
+
 -- -----------------------------------------------------------------------------
 -- 8. Execucoes de calculo e indicadores calculados
 -- -----------------------------------------------------------------------------
@@ -252,6 +265,7 @@ CREATE TABLE execucao_calculo (
     status                  status_calculo NOT NULL DEFAULT 'EM_EXECUCAO',
     calculado_em            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     mensagem_erro           TEXT,
+    diarias_medias_usadas   JSONB,
     CONSTRAINT fk_execucao_pesquisa_periodo
         FOREIGN KEY (pesquisa_id, periodo_id)
         REFERENCES pesquisa_periodo (pesquisa_id, periodo_id),

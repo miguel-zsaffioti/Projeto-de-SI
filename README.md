@@ -129,7 +129,8 @@ O estabelecimento é identificado por código interno + nome fantasia; o CNPJ n�
 | GET | `/api/estabelecimentos` | Meios de hospedagem ativos (os que recebem a pesquisa), com contatos, UH e leitos, e o RHC |
 | GET | `/api/estabelecimentos?incluirInativos=true` | Inclui os inativos |
 
-`tipoHospedagem`: `HOTEL`, `HOTEL_FAZENDA`, `RESORT`, `POUSADA`, `FLAT`, `HOSTEL` ou `OUTRO` (RF08). Hotel fazenda, flat e hostel entram só no RevPAR GERAL, como na planilha do OTO.
+`tipoHospedagem`: `HOTEL`, `HOTEL_FAZENDA`, `RESORT`, `POUSADA`, `FLAT`, `HOSTEL` ou `OUTRO` (RF08). Hotel fazenda, flat e hostel entram na taxa de ocupação geral, mas não nas UH nem na receita do RevPAR GERAL, como na planilha do OTO.
+Cada item traz também `totalLeitos` (leitos reais, coluna LEITOS da aba MH), que pode ser `null`; o total geral de leitos só vem preenchido quando todos têm o dado.
 Cada item traz `semEmail` e `semWhatsApp`, para a tela de Nova pesquisa avisar quem não receberá o e-mail automático (UC03 E1).
 
 ### Pesquisas e links únicos (UC02 / UC03)
@@ -163,7 +164,7 @@ Body do `POST /api/pesquisas`:
 - `titulo` (opcional, até 200 caracteres): sem ele, vira `PESQUISA TO <TIPO> <PERÍODOS>`, como nos formulários (ex.: `PESQUISA TO CONSOLIDADA DEZEMBRO 2025, NATAL 2025 E ANO NOVO 2025/2026`). Número e título aparecem nas listas, no formulário e no assunto do e-mail.
 - `tipo`: `CONSOLIDADA` ou `EXPECTATIVA`. `tipoDado` de cada período: `REALIZADO` ou `ESPERADO`.
 - Datas no formato `AAAA-MM-DD`; a data de fim pode ser igual à de início, mas não anterior. Não pode repetir o mesmo período na pesquisa.
-- `tipo` e `tipoDado` precisam combinar: `CONSOLIDADA` aceita só períodos `REALIZADO`, e `EXPECTATIVA` só `ESPERADO` (senão, `400` apontando `periodos.N.tipoDado`).
+- O `tipo` é o rótulo principal e cada período tem o seu `tipoDado`, então a mesma pesquisa pode misturar realizado e esperado (como o formulário 001/26: Dezembro, Natal e Ano Novo realizados + Carnaval esperado). Precisa de ao menos um período do tipo principal (`CONSOLIDADA` → `REALIZADO`, `EXPECTATIVA` → `ESPERADO`); senão, `400` apontando `periodos.0.tipoDado`. O formulário devolve o `tipoDado` de cada período, para a tela perguntar "taxa de ocupação" ou "taxa esperada".
 - `prazoResposta` é opcional: sem ele, vale 5 dias úteis após a abertura (hoje só sábado e domingo são dias não úteis; a regra está isolada em `backend/src/lib/diasUteis.ts`, onde dá para incluir feriados). Aceita `AAAA-MM-DD` (vale até 23:59:59 de Brasília desse dia) ou data e hora ISO, e precisa ser futuro.
 - Períodos que já existem (mesmo nome, datas e tipo de dado) são reaproveitados.
 
@@ -316,21 +317,25 @@ Exige login. Cada cálculo cria uma nova execução por período; as anteriores 
 | POST | `/api/pesquisas/:pesquisaId/indicadores/calcular` | Calcula todos os períodos com os parâmetros ativos |
 | GET | `/api/pesquisas/:pesquisaId/indicadores` | Último cálculo de cada período (`status: null` se ainda não calculou) |
 
-Cada período traz `status` (`CONCLUIDO` ou `FALHOU` quando ninguém respondeu aquele período), `mensagem` (ex.: RevPAR pendente por falta de diária média) e a lista `indicadores` com `{ codigo, dimensao, valor, unidade }`:
+Cada período traz `status` (`CONCLUIDO` ou `FALHOU` quando ninguém respondeu aquele período), `mensagem` (ex.: RevPAR pendente por falta de diária média, receita GERAL pendente ou falta dos leitos reais no inventário) e a lista `indicadores` com `{ codigo, dimensao, valor, unidade }`:
 
 | Código | Dimensão | O que é |
 |---|---|---|
 | `TAXA_OCUPACAO_PONDERADA` | TOTAL | Σ(taxa × UH) / Σ UH dos respondentes |
-| `TURISTAS_RESPONDENTES`, `TURISTAS_NAO_RESPONDENTES`, `TURISTAS_MEIOS_REGULARES` | TOTAL | Leitos médios × taxa × diárias |
+| `TURISTAS_RESPONDENTES`, `TURISTAS_NAO_RESPONDENTES`, `TURISTAS_MEIOS_REGULARES` | TOTAL | Leitos médios × taxa × diárias (não respondentes: leitos médios dos MH que não responderam × taxa ponderada × diárias) |
 | `TURISTAS_RHC` | TOTAL | Leitos médios do RHC × taxa ponderada × diárias |
 | `TURISTAS_DAY_USE`, `TURISTAS_DAY_USE_POR_DIA` | TOTAL | Hospedados por dia / (1 − % day use) − hospedados por dia |
 | `TURISTAS_TOTAL`, `TURISTAS_POR_DIA` | TOTAL | Regulares + RHC + day use |
-| `COBERTURA_ESTABELECIMENTOS`, `COBERTURA_LEITOS` | TOTAL | % de respondentes |
-| `ESTABELECIMENTOS_RESPONDENTES`, `LEITOS_RESPONDENTES` | TOTAL | Base da cobertura |
-| `ESTABELECIMENTOS_POR_FAIXA` | EXCELENTE, OTIMA, BOA, REGULAR, RUIM | Faixas 81–100, 61–80, 41–60, 21–40, 0–20 |
+| `COBERTURA_ESTABELECIMENTOS` | TOTAL | % dos meios de hospedagem que responderam |
+| `COBERTURA_LEITOS` | TOTAL | Leitos médios dos respondentes / (leitos médios dos MH + do RHC), a linha "% LEITOS DOS RESPONDENTES – MÉDIA" |
+| `COBERTURA_LEITOS_REAIS` | TOTAL | Leitos reais dos respondentes / (leitos reais dos MH + do RHC), a linha "% DOS LEITOS RESPONDENTES – GERAL". Só aparece quando todo o inventário ativo e o RHC têm `totalLeitos` |
+| `ESTABELECIMENTOS_RESPONDENTES`, `LEITOS_RESPONDENTES`, `LEITOS_REAIS_RESPONDENTES` | TOTAL | Base da cobertura |
+| `ESTABELECIMENTOS_POR_FAIXA` | EXCELENTE, OTIMA, BOA, REGULAR, RUIM | Quantidade de respondentes nas faixas 81–100, 61–80, 41–60, 21–40 e até 20% (uma taxa com decimais entre duas faixas, como 80,5%, fica na de baixo) |
+| `ESTABELECIMENTOS_POR_FAIXA_PERCENTUAL` | Mesmas faixas | % dos respondentes em cada faixa (bloco "% FAIXA DE OCUPAÇÃO DOS MH RESPONDENTES") |
+| `LEITOS_REAIS_POR_FAIXA_PERCENTUAL` | Mesmas faixas | % dos leitos reais respondentes em cada faixa (só com `totalLeitos`) |
 | `TAXA_OCUPACAO_POR_TIPO` | HOTEL, RESORT, POUSADA, GERAL | Taxa ponderada só daquele tipo (sem respondentes do tipo, usa a geral) |
-| `REVPAR_ARITMETICA`, `REVPAR_PONDERADA` | HOTEL, RESORT, POUSADA, GERAL | Diária média × taxa do tipo |
-| `RECEITA_ESTIMADA_ARITMETICA`, `RECEITA_ESTIMADA_PONDERADA` | HOTEL, RESORT, POUSADA, GERAL | RevPAR × UH do tipo no inventário × diárias |
+| `REVPAR_ARITMETICA`, `REVPAR_PONDERADA` | HOTEL, RESORT, POUSADA, GERAL | Diária média × taxa do tipo (GERAL: diária GERAL × taxa ponderada geral) |
+| `RECEITA_ESTIMADA_ARITMETICA`, `RECEITA_ESTIMADA_PONDERADA` | HOTEL, RESORT, POUSADA, GERAL | RevPAR × UH do tipo no inventário × diárias. GERAL é a soma das receitas de HOTEL, RESORT e POUSADA, e só aparece quando os três têm diária média no método |
 
 Diárias do período = dias de início a fim, contando os dois (outubro = 31, 31/10 a 02/11 = 3).
 
@@ -369,10 +374,46 @@ Body do PUT:
 - Diárias não enviadas continuam com o valor atual; `valor: null` apaga a diária daquele tipo/método e o RevPAR dele fica pendente no cálculo (UC09 E2).
 - Cada gravação cria um conjunto novo e desativa o anterior, então os cálculos já feitos continuam ligados aos parâmetros que usaram. O banco garante um só conjunto ativo (índice único parcial).
 
+**Diária média por período.** Na planilha do OTO cada período tem a sua diária (da pesquisa de diária média daquele
+mês ou feriado). Os parâmetros acima são o padrão; um período pode ter diárias próprias, que valem no lugar delas:
+
+| Método | Rota | Descrição |
+|---|---|---|
+| GET | `/api/parametros/periodos/:periodoId` | As 8 combinações com `valorPeriodo`, `valorPadrao`, `valorUsado` e `origem` (`PERIODO`, `PARAMETROS` ou `null`) |
+| PUT | `/api/parametros/periodos/:periodoId` | Grava as diárias do período; `valor: null` apaga e volta ao padrão |
+
+Body do PUT: `{ "diariasMedias": [{ "categoria": "RESORT", "metodo": "ARITMETICA", "valor": 925.53 }] }`, com as
+mesmas regras de valor dos parâmetros. Os ids dos períodos vêm de `GET /api/indicadores/periodos` ou da pesquisa.
+Gravar não recalcula nada: o próximo cálculo usa os valores novos, e cada execução guarda em
+`diariasMediasUsadas` as diárias que usou e a origem de cada uma. Período inexistente: `404 PERIODO_NAO_ENCONTRADO`.
+
 ### Importação de indicadores históricos (UC11)
 
-Exige login. Importa só indicadores já calculados (RN21), da planilha histórica do OTO salva como **CSV**
-(no Excel: *Salvar como → CSV (separado por ponto e vírgula)*). Períodos nas colunas, indicadores nas linhas:
+Exige login. Importa só indicadores já calculados (RN21), salvos como **CSV**. O formato é reconhecido sozinho.
+
+**1. Aba ACUMULADO da planilha do OTO (o caso normal).** No Excel, abra a aba ACUMULADO e use
+*Salvar como → CSV UTF-8* (ou *CSV separado por ponto e vírgula*). O Excel salva só a aba aberta e grava os
+números como aparecem na tela, então deixe os percentuais com 2 casas (`48,49%`) para não perder precisão.
+
+- Períodos: a linha com `TAXA OCUPAÇÃO – CONSOLIDADA <NOME>` (realizado) ou `TAXA OCUPAÇÃO – EXPECTATIVA <NOME>`
+  (esperado). O nome do período é o texto depois de CONSOLIDADA/EXPECTATIVA, como está na planilha.
+- Rótulos: a coluna à esquerda do primeiro período (B). Cada rótulo vira um código; a tabela está em
+  `backend/src/modules/importacoes/planilhaAcumulado.ts` (ex.: "TAXA DE OCUPAÇÃO HOTELEIRA" → `TAXA_OCUPACAO_PONDERADA`,
+  "% DOS LEITOS RESPONDENTES – GERAL" → `COBERTURA_LEITOS_REAIS`, faixas → `ESTABELECIMENTOS_POR_FAIXA_PERCENTUAL`).
+  Diária média, RevPAR, UH e receita viram `DIARIA_MEDIA_<METODO>`, `REVPAR_<METODO>`, `UH_POR_TIPO` e
+  `RECEITA_ESTIMADA_<METODO>`, com a dimensão `HOTEL`, `RESORT`, `POUSADA` ou `GERAL` (a linha de total sem rótulo da receita é a GERAL).
+- O bloco por meio de hospedagem (nome, leitos e taxa de cada um, de "MEIO DE HOSPEDAGEM" até "% FAIXA DE OCUPAÇÃO")
+  **não é importado** (LGPD); a prévia avisa quantas linhas ficaram de fora. Rótulos desconhecidos também ficam de fora, com aviso.
+- Percentual com `%` é lido como está; sem `%` é fração da planilha (`0,4849` = 48,49%).
+- Português (`1.234,56`) ou inglês (`1,234.56`): o separador decimal é detectado pelo arquivo inteiro.
+- Coluna que repete um período (os "ATUAL" do fim da aba) é ignorada se os valores forem iguais; com valores
+  diferentes, é erro.
+- Datas: a aba não tem. Nome de mês (`SETEMBRO 2026`, `MARÇO DE 2026`) vira o mês inteiro, e a prévia avisa se a
+  linha de diárias não bate com os dias do mês. Feriados e eventos (`NATAL 2025`, `CARNAVAL 2026`) vêm com
+  `precisaDatas: true` e as datas são informadas na confirmação (ver abaixo); `datasSugeridas` traz as de um
+  período com o mesmo nome que já esteja no sistema.
+
+**2. Modelo do sistema**, para dados que não estão na aba ACUMULADO. Períodos nas colunas, indicadores nas linhas:
 
 ```text
 indicador;dimensao;unidade;Outubro/2025;Finados 2025
@@ -402,16 +443,26 @@ Body do POST (o front lê o arquivo com `FileReader.readAsText` e envia o texto;
 { "nomeArquivo": "historico-2024.csv", "conteudo": "indicador;dimensao;unidade;..." }
 ```
 
-A prévia traz `periodos[]` (coluna, nome, datas, `totalIndicadores`, `existente`, `indicadoresJaImportados`,
-`temIndicadoresCalculados`), `indicadores[]` (código, dimensão, unidade e valor por coluna), `periodosParaDecidir`
-(colunas que já têm indicadores importados, UC11 A1) e `aviso` se o mesmo arquivo já foi importado.
+A prévia traz `formato` (`ACUMULADO` ou `MODELO_SISTEMA`), `avisos[]`, `periodos[]` (coluna, nome, datas, `diarias`,
+`precisaDatas`, `datasSugeridas`, `totalIndicadores`, `existente`, `indicadoresJaImportados`, `temIndicadoresCalculados`),
+`indicadores[]` (código, dimensão, unidade e valor por coluna), `periodosSemDatas`, `periodosParaDecidir`
+(colunas que já têm indicadores importados, UC11 A1) e `arquivoJaImportado` se o mesmo arquivo já foi importado.
 
 Formato errado retorna `422 FORMATO_INVALIDO` com `campos` apontando linha e coluna
 (ex.: `{ "campo": "linha 6, coluna D", "mensagem": "Valor inválido: \"abc\"" }`), nada é importado (UC11 E1)
 e a tentativa fica registrada com status `FALHOU`.
 
-**Confirmação:** body `{ "decisoes": { "D": "SUBSTITUIR", "E": "IGNORAR" } }`, com a letra da coluna de cada
-período listado em `periodosParaDecidir` (sem conflito, `{}` basta). `SUBSTITUIR` apaga os indicadores que
+**Confirmação:** body `{ "datas": { "F": { "dataInicio": "2025-12-24", "dataFim": "2025-12-28" } }, "decisoes": { "D": "SUBSTITUIR", "E": "IGNORAR" } }`.
+
+- `datas`: obrigatório para cada coluna de `periodosSemDatas` que não for ignorada (AAAA-MM-DD). Faltando:
+  `400 DATAS_PENDENTES` apontando `datas.<coluna>`. Também serve para corrigir as datas de um mês. Se os dias não
+  baterem com as diárias da planilha (Natal 2025 com 5 diárias: 24 a 28/12), a importação segue e a resposta traz
+  um aviso em `avisos[]`, porque a própria planilha tem casos assim (Carnaval 2026).
+- `decisoes`: a letra da coluna de cada período que já tem indicadores importados (sem conflito, `{}` basta). Um
+  período sem datas na planilha só é comparado depois de receber as datas, então o conflito dele aparece na confirmação.
+- Um período que já existe no sistema com o mesmo nome (sem diferenciar maiúsculas), datas e tipo é reaproveitado.
+
+ `SUBSTITUIR` apaga os indicadores que
 outras planilhas importaram para aquele período e grava os novos; `IGNORAR` não importa aquela coluna. Os
 indicadores calculados pelo sistema nunca são apagados. Faltando decisão: `400 DECISAO_PENDENTE` apontando
 `decisoes.<coluna>`. Tudo é gravado numa transação; confirmar de novo retorna `422 IMPORTACAO_JA_PROCESSADA`.

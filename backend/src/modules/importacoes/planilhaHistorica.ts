@@ -1,5 +1,9 @@
 // Leitura da planilha histórica de indicadores (UC11 / RF07), sem banco.
-// Formato: períodos nas colunas e indicadores nas linhas, salvo como CSV (separador ";" ou ",").
+// Dois formatos, reconhecidos sozinhos por lerPlanilha():
+//   - a aba ACUMULADO da planilha do OTO salva como CSV (ver planilhaAcumulado.ts);
+//   - o modelo do sistema abaixo, com códigos e datas, para dados que não estão naquela aba.
+//
+// Modelo do sistema: períodos nas colunas e indicadores nas linhas, salvo como CSV (separador ";" ou ",").
 //
 //   indicador               ; dimensao ; unidade  ; Outubro/2025 ; Finados 2025
 //   data_inicio             ;          ;          ; 2025-10-01   ; 31/10/2025
@@ -11,13 +15,21 @@
 // Célula de valor vazia = indicador não informado naquele período. Dimensão vazia = TOTAL.
 // Qualquer problema de formato gera um erro com linha e coluna, e nada é importado (UC11 E1).
 
+import { lerAbaAcumulado, pareceAbaAcumulado } from './planilhaAcumulado'
+
 export type PeriodoPlanilha = {
   coluna: string
   nome: string
-  dataInicio: string
-  dataFim: string
+  // null quando a planilha não traz as datas (feriados e eventos da aba ACUMULADO): o
+  // administrador informa na confirmação.
+  dataInicio: string | null
+  dataFim: string | null
   tipoDado: 'REALIZADO' | 'ESPERADO'
+  // Linha "QUANTIDADE DE DIÁRIAS DO PERÍODO PESQUISADO" da aba ACUMULADO, para conferir as datas.
+  diarias?: number | null
 }
+
+export type FormatoPlanilha = 'ACUMULADO' | 'MODELO_SISTEMA'
 
 export type IndicadorPlanilha = {
   coluna: string
@@ -31,7 +43,7 @@ export type IndicadorPlanilha = {
 export type ErroPlanilha = { linha: number | null; coluna: string | null; mensagem: string }
 
 export type PlanilhaLida =
-  | { ok: true; periodos: PeriodoPlanilha[]; indicadores: IndicadorPlanilha[] }
+  | { ok: true; formato: FormatoPlanilha; periodos: PeriodoPlanilha[]; indicadores: IndicadorPlanilha[]; avisos: string[] }
   | { ok: false; erros: ErroPlanilha[] }
 
 const MAXIMO_DE_ERROS = 50
@@ -135,6 +147,14 @@ const normalizar = (valor: string) =>
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
     .replace(/\s+/g, '_')
+
+export function lerPlanilha(conteudo: string): PlanilhaLida {
+  if (pareceAbaAcumulado(conteudo)) {
+    const lida = lerAbaAcumulado(conteudo)
+    return lida.ok ? { ...lida, formato: 'ACUMULADO' } : lida
+  }
+  return lerPlanilhaHistorica(conteudo)
+}
 
 export function lerPlanilhaHistorica(conteudo: string): PlanilhaLida {
   const erros: ErroPlanilha[] = []
@@ -254,5 +274,5 @@ export function lerPlanilhaHistorica(conteudo: string): PlanilhaLida {
     erro(inicioIndicadores + 1, 0, 'Nenhum valor de indicador encontrado')
   }
 
-  return erros.length > 0 ? { ok: false, erros } : { ok: true, periodos, indicadores }
+  return erros.length > 0 ? { ok: false, erros } : { ok: true, formato: 'MODELO_SISTEMA', periodos, indicadores, avisos: [] }
 }

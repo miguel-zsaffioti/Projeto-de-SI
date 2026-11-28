@@ -1,7 +1,7 @@
 import { CategoriaDiaria, MetodoDiaria, Prisma } from '@prisma/client'
 import { ErroHttp } from '../../errors/ErroHttp'
 import { prisma } from '../../lib/prisma'
-import { DadosParametros } from './parametros.schemas'
+import { DadosDiariasPeriodo, DadosParametros } from './parametros.schemas'
 
 const CATEGORIAS: CategoriaDiaria[] = ['HOTEL', 'RESORT', 'POUSADA', 'GERAL']
 const METODOS: MetodoDiaria[] = ['ARITMETICA', 'PONDERADA']
@@ -93,4 +93,71 @@ export async function listarHistoricoParametros() {
     ...conjuntoCompleto,
   })
   return conjuntos.map(apresentarConjunto)
+}
+
+// Diária média por período (a planilha do OTO usa a diária pesquisada em cada mês ou feriado).
+// Cada combinação tipo × método mostra o valor do período, o padrão dos parâmetros ativos e qual vale.
+async function buscarPeriodo(periodoId: bigint) {
+  const periodo = await prisma.periodoReferencia.findUnique({
+    where: { id: periodoId },
+    include: { diariasMedias: { include: { administrador: { select: { id: true, nome: true } } } } },
+  })
+  if (!periodo) {
+    throw new ErroHttp(404, 'Período não encontrado', 'PERIODO_NAO_ENCONTRADO')
+  }
+  return periodo
+}
+
+export async function consultarDiariasDoPeriodo(periodoId: bigint) {
+  const [periodo, ativo] = await Promise.all([buscarPeriodo(periodoId), buscarAtivo()])
+
+  return {
+    periodo: {
+      id: periodo.id.toString(),
+      nome: periodo.nome,
+      dataInicio: periodo.dataInicio.toISOString().slice(0, 10),
+      dataFim: periodo.dataFim.toISOString().slice(0, 10),
+      tipoDado: periodo.tipoDado,
+    },
+    diariasMedias: CATEGORIAS.flatMap((categoria) =>
+      METODOS.map((metodo) => {
+        const doPeriodo = periodo.diariasMedias.find((item) => item.categoria === categoria && item.metodo === metodo)
+        const padrao =
+          ativo?.parametrosDiaria.find((item) => item.categoria === categoria && item.metodo === metodo)?.valorDiariaMedia.toNumber() ??
+          null
+        const valorPeriodo = doPeriodo?.valorDiariaMedia.toNumber() ?? null
+        return {
+          categoria,
+          metodo,
+          valorPeriodo,
+          valorPadrao: padrao,
+          valorUsado: valorPeriodo ?? padrao,
+          origem: valorPeriodo !== null ? 'PERIODO' : padrao !== null ? 'PARAMETROS' : null,
+          atualizadoEm: doPeriodo?.atualizadoEm ?? null,
+          atualizadoPor: doPeriodo
+            ? { id: doPeriodo.administrador.id.toString(), nome: doPeriodo.administrador.nome }
+            : null,
+        }
+      }),
+    ),
+  }
+}
+
+// Grava só as combinações enviadas; valor null apaga a do período (volta ao padrão). Não recalcula:
+// o admin recalcula a pesquisa quando quiser, e a execução registra as diárias que usou.
+export async function salvarDiariasDoPeriodo(administradorId: bigint, periodoId: bigint, dados: DadosDiariasPeriodo) {
+  await buscarPeriodo(periodoId)
+
+  await prisma.$transaction(
+    dados.diariasMedias.map(({ categoria, metodo, valor }) => {
+      const where = { periodoId_categoria_metodo: { periodoId, categoria, metodo } }
+      if (valor === null) {
+        return prisma.diariaMediaPeriodo.deleteMany({ where: { periodoId, categoria, metodo } })
+      }
+      const campos = { valorDiariaMedia: valor.toFixed(2), atualizadoPor: administradorId, atualizadoEm: new Date() }
+      return prisma.diariaMediaPeriodo.upsert({ where, update: campos, create: { periodoId, categoria, metodo, ...campos } })
+    }),
+  )
+
+  return consultarDiariasDoPeriodo(periodoId)
 }

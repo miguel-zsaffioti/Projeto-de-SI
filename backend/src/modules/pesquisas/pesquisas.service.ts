@@ -44,11 +44,22 @@ async function proximoCodigo(tx: Prisma.TransactionClient, abertura: Date) {
   return `${String(maior + 1).padStart(3, '0')}/${ano}`
 }
 
+function listarNomes(nomes: string[]) {
+  return nomes.length > 1 ? `${nomes.slice(0, -1).join(', ')} E ${nomes[nomes.length - 1]}` : nomes[0]
+}
+
 // Título padrão no estilo dos formulários do OTO: "PESQUISA TO CONSOLIDADA DEZEMBRO 2025 E NATAL 2025".
+// Com períodos mistos: "PESQUISA TO CONSOLIDADA DEZEMBRO 2025, NATAL 2025 E EXPECTATIVA CARNAVAL 2026".
 function tituloPadrao(dados: DadosCriarPesquisa) {
-  const nomes = dados.periodos.map(({ nome }) => nome.toUpperCase())
-  const lista = nomes.length > 1 ? `${nomes.slice(0, -1).join(', ')} E ${nomes[nomes.length - 1]}` : nomes[0]
-  return `PESQUISA TO ${dados.tipo} ${lista}`.slice(0, 200)
+  const tipoDadoPrincipal = dados.tipo === 'CONSOLIDADA' ? 'REALIZADO' : 'ESPERADO'
+  const outroTipo = dados.tipo === 'CONSOLIDADA' ? 'EXPECTATIVA' : 'CONSOLIDADA'
+  const principais = dados.periodos.filter(({ tipoDado }) => tipoDado === tipoDadoPrincipal).map(({ nome }) => nome.toUpperCase())
+  const outros = dados.periodos.filter(({ tipoDado }) => tipoDado !== tipoDadoPrincipal).map(({ nome }) => nome.toUpperCase())
+  const titulo =
+    outros.length === 0
+      ? `PESQUISA TO ${dados.tipo} ${listarNomes(principais)}`
+      : `PESQUISA TO ${dados.tipo} ${principais.join(', ')} E ${outroTipo} ${listarNomes(outros)}`
+  return titulo.slice(0, 200)
 }
 
 export function sugerirPrazo() {
