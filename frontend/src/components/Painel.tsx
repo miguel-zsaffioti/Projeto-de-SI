@@ -10,6 +10,7 @@ const ITENS = [
   { rotulo: 'Indicadores', href: '/indicadores', linhas: ['Indicadores'] },
   { rotulo: 'Nova Pesquisa', href: '/nova-pesquisa', linhas: ['Nova', 'Pesquisa'] },
   { rotulo: 'Parâmetros e Fórmulas', href: '/parametros-e-formulas', linhas: ['Parâmetros e', 'Fórmulas'] },
+  { rotulo: 'Importação do Histórico', href: '/importacao-historico', linhas: ['Importação do', 'Histórico'] },
 ]
 
 type PainelProps = {
