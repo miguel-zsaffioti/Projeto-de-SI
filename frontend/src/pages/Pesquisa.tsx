@@ -1,327 +1,276 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  FileText,
-  Send,
-  History,
-  TrendingUp,
+  AlertTriangle,
   Building2,
-  Search,
-  MapPin,
-  Clock,
-  Save,
-  Rocket,
-  Link2,
-  Lock,
-  Copy,
   Check,
-  Eye,
-  Info,
+  CheckCircle2,
+  Clock,
+  Copy,
+  FileText,
+  History,
+  LineChart,
+  Link2,
+  Loader2,
   Mail,
   MessageSquare,
-  X,
-  CheckCircle2,
+  Plus,
+  Rocket,
   Sparkles,
-  LineChart,
+  Trash2,
+  TrendingUp,
+  X,
 } from 'lucide-react';
+import { apiAdmin, ErroApi, type CampoInvalido } from '../lib/api';
+import { formatarData, formatarDataHora } from '../lib/formatos';
+import { listarPesquisas, rotuloTipo, type PesquisaResumo, type TipoDado, type TipoPesquisa } from '../lib/pesquisas';
 import './Pesquisa.css';
 
-type TipoPesquisa = 'consolidada' | 'expectativa';
-
-interface Estabelecimento {
+interface EstabelecimentoInventario {
   id: string;
-  sigla: string;
+  codigoInterno: string;
+  nomeFantasia: string;
+  tipoHospedagem: string;
+  totalUh: number;
+  semEmail: boolean;
+  semWhatsApp: boolean;
+}
+
+interface Inventario {
+  total: number;
+  totalUh: number;
+  totalLeitos: number | null;
+  estabelecimentos: EstabelecimentoInventario[];
+}
+
+interface PeriodoForm {
+  chave: number;
   nome: string;
-  slug: string;
-  token: string;
-  cnpj: string;
-  cidadeUf: string;
-  categoria: string;
-  responsavel: string;
-  email: string;
-  whatsapp: string;
-  validado: boolean;
+  dataInicio: string;
+  dataFim: string;
+  tipoDado: TipoDado;
 }
 
-interface CicloOption {
-  label: string;
-  inicio: string;
-  fim: string;
-  prazo: string;
+type ResultadoEmail =
+  | { status: 'ENVIADO'; para: string }
+  | { status: 'FALHOU'; para: string; erro: string }
+  | { status: 'SEM_CONTATO' };
+
+type ResultadoWhatsApp =
+  | { status: 'PREPARADO'; numero: string; mensagem: string; linkWhatsApp: string }
+  | { status: 'CONTATO_INVALIDO'; numero: string; erro: string }
+  | { status: 'SEM_CONTATO' };
+
+interface PesquisaCriada {
+  pesquisa: { id: string; codigo: string; titulo: string | null; tipo: TipoPesquisa; prazoResposta: string };
+  totalConvites: number;
+  envio: {
+    smtpConfigurado: boolean;
+    emailsEnviados: number;
+    emailsComFalha: number;
+    semEmail: number;
+    mensagensWhatsApp: number;
+  };
+  convites: {
+    id: string;
+    estabelecimento: { id: string; codigoInterno: string; nomeFantasia: string };
+    link: string;
+    email: ResultadoEmail;
+    whatsapp: ResultadoWhatsApp;
+  }[];
 }
 
-interface PesquisaAtiva {
-  id: string;
-  tipo: TipoPesquisa;
-  estabelecimento: string;
-  ciclo: string;
-  vigencia: string;
-  canais: string;
-  status: 'Disparada' | 'Rascunho';
+const ROTULO_HOSPEDAGEM: Record<string, string> = {
+  HOTEL: 'Hotel',
+  RESORT: 'Resort',
+  POUSADA: 'Pousada',
+  HOTEL_FAZENDA: 'Hotel fazenda',
+  FLAT: 'Flat',
+  HOSTEL: 'Hostel',
+  OUTRO: 'Outro',
+};
+
+let proximaChave = 1;
+
+function novoPeriodo(tipoDado: TipoDado): PeriodoForm {
+  return { chave: proximaChave++, nome: '', dataInicio: '', dataFim: '', tipoDado };
 }
 
-const ESTABELECIMENTOS: Estabelecimento[] = [
-  {
-    id: 'est-1',
-    sigla: 'GH',
-    nome: 'Grand Hotel Beira Mar',
-    slug: 'grand-hotel-beira-mar',
-    token: 'tk-98a47f2e10',
-    cnpj: '14.882.390/0001-44',
-    cidadeUf: 'Santos / SP',
-    categoria: 'Resort Urbano',
-    responsavel: 'Mariana Costa',
-    email: 'contato@grandhotel.com.br',
-    whatsapp: '(13) 98122-4500',
-    validado: true,
-  },
-  {
-    id: 'est-2',
-    sigla: 'TH',
-    nome: 'Thermas Park Resort & Spa',
-    slug: 'thermas-park-resort-spa',
-    token: 'tk-41c92b7a04',
-    cnpj: '22.410.815/0001-09',
-    cidadeUf: 'Olímpia / SP',
-    categoria: 'Resort / Grande Porte',
-    responsavel: 'Ricardo Almeida',
-    email: 'gerencia@thermaspark.com.br',
-    whatsapp: '(17) 99144-8820',
-    validado: true,
-  },
-  {
-    id: 'est-3',
-    sigla: 'PV',
-    nome: 'Pousada Vila das Palmeiras',
-    slug: 'pousada-vila-das-palmeiras',
-    token: 'tk-73e15d9c21',
-    cnpj: '31.904.512/0001-72',
-    cidadeUf: 'Olímpia / SP',
-    categoria: 'Pousada & Meios Compactos',
-    responsavel: 'Fernanda Oliveira',
-    email: 'reservas@viladaspalmeiras.com.br',
-    whatsapp: '(17) 99710-3315',
-    validado: true,
-  },
-  {
-    id: 'est-4',
-    sigla: 'HC',
-    nome: 'Hotel Central Executive',
-    slug: 'hotel-central-executive',
-    token: 'tk-55b80a1f88',
-    cnpj: '09.128.440/0001-31',
-    cidadeUf: 'São Carlos / SP',
-    categoria: 'Hotel Convencional',
-    responsavel: 'Carlos Eduardo Lima',
-    email: 'adm@centralexecutive.com.br',
-    whatsapp: '(16) 98109-6400',
-    validado: true,
-  },
-];
-
-const CATEGORIAS = [
-  'Resort Urbano',
-  'Resort / Grande Porte',
-  'Hotel Convencional',
-  'Pousada & Meios Compactos',
-];
-
-const CICLOS: CicloOption[] = [
-  {
-    label: 'Alta Temporada - Verão 2025',
-    inicio: '2024-12-01',
-    fim: '2025-01-31',
-    prazo: '2025-02-05',
-  },
-  {
-    label: 'Carnaval 2025',
-    inicio: '2025-02-28',
-    fim: '2025-03-05',
-    prazo: '2025-03-10',
-  },
-  {
-    label: 'Baixa Temporada - Inverno 2025',
-    inicio: '2025-06-01',
-    fim: '2025-07-31',
-    prazo: '2025-08-05',
-  },
-  {
-    label: 'Feriados Prolongados 2025',
-    inicio: '2025-04-18',
-    fim: '2025-04-21',
-    prazo: '2025-04-25',
-  },
-];
-
-const PESQUISAS_INICIAIS: PesquisaAtiva[] = [
-  {
-    id: 'pesq-1',
-    tipo: 'consolidada',
-    estabelecimento: 'Thermas Park Resort & Spa',
-    ciclo: 'Alta Temporada - Verão 2025',
-    vigencia: '01/12/2024 a 31/01/2025',
-    canais: 'E-mail + WhatsApp',
-    status: 'Disparada',
-  },
-  {
-    id: 'pesq-2',
-    tipo: 'expectativa',
-    estabelecimento: 'Pousada Vila das Palmeiras',
-    ciclo: 'Carnaval 2025',
-    vigencia: '28/02/2025 a 05/03/2025',
-    canais: 'E-mail',
-    status: 'Disparada',
-  },
-];
-
-function formatarDataBr(isoDate: string): string {
-  if (!isoDate) return '--/--/----';
-  const partes = isoDate.split('-');
-  if (partes.length !== 3) return isoDate;
-  return `${partes[2]}/${partes[1]}/${partes[0]}`;
+function tipoDadoPrincipal(tipo: TipoPesquisa): TipoDado {
+  return tipo === 'CONSOLIDADA' ? 'REALIZADO' : 'ESPERADO';
 }
 
-function calcularDiferencaDias(inicio: string, fim: string, inclusivo: boolean): number {
+function calcularDias(inicio: string, fim: string): number {
   if (!inicio || !fim) return 0;
-  const d1 = new Date(`${inicio}T00:00:00`);
-  const d2 = new Date(`${fim}T00:00:00`);
-  const diff = Math.round((d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24));
-  const total = inclusivo ? diff + 1 : diff;
-  return total > 0 ? total : 0;
+  const diff = Math.round((new Date(`${fim}T00:00:00`).getTime() - new Date(`${inicio}T00:00:00`).getTime()) / 86_400_000);
+  return diff >= 0 ? diff + 1 : 0;
+}
+
+// Erros do zod vêm como "periodos.0.dataFim"; a tela usa as mesmas chaves.
+function errosDaApi(campos?: CampoInvalido[]) {
+  const erros: Record<string, string> = {};
+  campos?.forEach((campo) => {
+    if (!erros[campo.campo]) erros[campo.campo] = campo.mensagem;
+  });
+  return erros;
+}
+
+function validar(tipo: TipoPesquisa, codigo: string, periodos: PeriodoForm[], prazo: string) {
+  const erros: Record<string, string> = {};
+  if (codigo.trim() && !/^\d{1,3}[/-]\d{2}$/.test(codigo.trim())) erros.codigo = 'Use o formato NNN/AA (ex.: 001/26)';
+  if (periodos.length === 0) erros.periodos = 'Adicione ao menos um período';
+  periodos.forEach((periodo, indice) => {
+    if (!periodo.nome.trim()) erros[`periodos.${indice}.nome`] = 'Informe o nome do período';
+    if (!periodo.dataInicio) erros[`periodos.${indice}.dataInicio`] = 'Informe a data de início';
+    if (!periodo.dataFim) erros[`periodos.${indice}.dataFim`] = 'Informe a data de fim';
+    if (periodo.dataInicio && periodo.dataFim && periodo.dataFim < periodo.dataInicio) {
+      erros[`periodos.${indice}.dataFim`] = 'A data de fim não pode ser anterior à de início';
+    }
+  });
+  if (periodos.length && !periodos.some((periodo) => periodo.tipoDado === tipoDadoPrincipal(tipo))) {
+    erros['periodos.0.tipoDado'] =
+      tipo === 'CONSOLIDADA'
+        ? 'Uma pesquisa Consolidada precisa de ao menos um período de dado realizado'
+        : 'Uma pesquisa de Expectativa precisa de ao menos um período de dado esperado';
+  }
+  const hoje = new Date().toISOString().slice(0, 10);
+  if (prazo && prazo < hoje) erros.prazoResposta = 'O prazo de resposta deve ser uma data futura';
+  return erros;
 }
 
 export default function Pesquisa() {
-  const [tipo, setTipo] = useState<TipoPesquisa>('consolidada');
-  const [estabelecimentoSelecionado, setEstabelecimentoSelecionado] =
-    useState<Estabelecimento>(ESTABELECIMENTOS[0]);
-  const [busca, setBusca] = useState<string>(ESTABELECIMENTOS[0].nome);
-  const [mostrarSugestoes, setMostrarSugestoes] = useState<boolean>(false);
-  const [categoria, setCategoria] = useState<string>(ESTABELECIMENTOS[0].categoria);
+  const [tipo, setTipo] = useState<TipoPesquisa>('CONSOLIDADA');
+  const [codigo, setCodigo] = useState('');
+  const [titulo, setTitulo] = useState('');
+  const [periodos, setPeriodos] = useState<PeriodoForm[]>(() => [novoPeriodo('REALIZADO')]);
+  const [prazo, setPrazo] = useState('');
+  const [prazoSugerido, setPrazoSugerido] = useState('');
+  const [inventario, setInventario] = useState<Inventario | null>(null);
+  const [erroCarga, setErroCarga] = useState<string | null>(null);
+  const [erros, setErros] = useState<Record<string, string>>({});
+  const [salvando, setSalvando] = useState(false);
+  const [criada, setCriada] = useState<PesquisaCriada | null>(null);
+  const [modalPesquisas, setModalPesquisas] = useState(false);
+  const [pesquisas, setPesquisas] = useState<PesquisaResumo[]>([]);
+  const [carregandoPesquisas, setCarregandoPesquisas] = useState(false);
+  const [encerrandoId, setEncerrandoId] = useState<string | null>(null);
+  const [copiado, setCopiado] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ texto: string; erro: boolean } | null>(null);
 
-  const [ciclo, setCiclo] = useState<string>(CICLOS[0].label);
-  const [dataInicio, setDataInicio] = useState<string>(CICLOS[0].inicio);
-  const [dataFim, setDataFim] = useState<string>(CICLOS[0].fim);
-  const [prazoLimite, setPrazoLimite] = useState<string>(CICLOS[0].prazo);
-
-  const [enviarEmail, setEnviarEmail] = useState<boolean>(true);
-  const [assuntoEmail, setAssuntoEmail] = useState<string>(
-    '[Observatório de Turismo] Pesquisa Oficial de Ocupação - Resposta Solicitada'
-  );
-  const [enviarWhatsapp, setEnviarWhatsapp] = useState<boolean>(true);
-
-  const [copiado, setCopiado] = useState<boolean>(false);
-  const [modalAtivas, setModalAtivas] = useState<boolean>(false);
-  const [modalPreview, setModalPreview] = useState<boolean>(false);
-  const [pesquisasAtivas, setPesquisasAtivas] =
-    useState<PesquisaAtiva[]>(PESQUISAS_INICIAIS);
-  const [toast, setToast] = useState<string | null>(null);
-
-  const mostrarToast = (mensagem: string) => {
-    setToast(mensagem);
-    setTimeout(() => {
-      setToast((atual) => (atual === mensagem ? null : atual));
-    }, 3200);
+  const mostrarToast = (texto: string, erro = false) => {
+    setToast({ texto, erro });
+    window.setTimeout(() => setToast((atual) => (atual?.texto === texto ? null : atual)), 3600);
   };
 
-  const sugestoesFiltradas = useMemo(() => {
-    const termo = busca.trim().toLowerCase();
-    if (!termo) return ESTABELECIMENTOS;
-    return ESTABELECIMENTOS.filter(
-      (est) =>
-        est.nome.toLowerCase().includes(termo) ||
-        est.cnpj.includes(termo) ||
-        est.cidadeUf.toLowerCase().includes(termo)
-    );
-  }, [busca]);
+  useEffect(() => {
+    Promise.all([
+      apiAdmin<Inventario>('/api/estabelecimentos'),
+      apiAdmin<{ data: string; prazoResposta: string }>('/api/pesquisas/prazo-sugerido'),
+    ])
+      .then(([dadosInventario, sugestao]) => {
+        setInventario(dadosInventario);
+        setPrazoSugerido(sugestao.data);
+        setPrazo(sugestao.data);
+      })
+      .catch((falha: unknown) => setErroCarga(falha instanceof Error ? falha.message : 'Não foi possível carregar o inventário.'));
+  }, []);
 
-  const duracaoDias = useMemo(
-    () => calcularDiferencaDias(dataInicio, dataFim, true),
-    [dataInicio, dataFim]
-  );
-
-  const toleranciaDias = useMemo(
-    () => calcularDiferencaDias(dataFim, prazoLimite, false),
-    [dataFim, prazoLimite]
-  );
-
-  const linkExclusivo = useMemo(
-    () =>
-      `https://observatorio.turismo.sp.gov.br/p/${estabelecimentoSelecionado.token}?hotel=${estabelecimentoSelecionado.slug}`,
-    [estabelecimentoSelecionado]
-  );
-
-  const canaisResumo = useMemo(() => {
-    if (enviarEmail && enviarWhatsapp) return 'E-mail + WhatsApp';
-    if (enviarEmail) return 'E-mail';
-    if (enviarWhatsapp) return 'WhatsApp';
-    return 'Nenhum canal selecionado';
-  }, [enviarEmail, enviarWhatsapp]);
-
-  const selecionarEstabelecimento = (est: Estabelecimento) => {
-    setEstabelecimentoSelecionado(est);
-    setBusca(est.nome);
-    setCategoria(est.categoria);
-    setMostrarSugestoes(false);
-  };
-
-  const handleAlterarCiclo = (novoCiclo: string) => {
-    setCiclo(novoCiclo);
-    const encontrado = CICLOS.find((c) => c.label === novoCiclo);
-    if (encontrado) {
-      setDataInicio(encontrado.inicio);
-      setDataFim(encontrado.fim);
-      setPrazoLimite(encontrado.prazo);
-    }
-  };
-
-  const handleCopiarLink = async () => {
+  const carregarPesquisas = useCallback(async () => {
+    setCarregandoPesquisas(true);
     try {
-      await navigator.clipboard.writeText(linkExclusivo);
-    } catch {
-      const textarea = document.createElement('textarea');
-      textarea.value = linkExclusivo;
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand('copy');
-      document.body.removeChild(textarea);
+      setPesquisas(await listarPesquisas());
+    } catch (falha) {
+      mostrarToast(falha instanceof Error ? falha.message : 'Não foi possível carregar as pesquisas.', true);
+    } finally {
+      setCarregandoPesquisas(false);
     }
-    setCopiado(true);
-    mostrarToast('Link exclusivo copiado para a área de transferência.');
-    setTimeout(() => setCopiado(false), 2000);
-  };
+  }, []);
 
-  const registrarPesquisa = (status: 'Disparada' | 'Rascunho') => {
-    if (status === 'Disparada' && !enviarEmail && !enviarWhatsapp) {
-      mostrarToast('Selecione ao menos um canal de disparo automático.');
+  const semEmail = inventario?.estabelecimentos.filter((item) => item.semEmail) ?? [];
+  const semWhatsApp = inventario?.estabelecimentos.filter((item) => item.semWhatsApp) ?? [];
+  const totalDias = useMemo(() => periodos.reduce((soma, periodo) => soma + calcularDias(periodo.dataInicio, periodo.dataFim), 0), [periodos]);
+
+  function escolherTipo(novo: TipoPesquisa) {
+    setTipo(novo);
+    // Com um único período ainda, acompanha o tipo escolhido (realizado x esperado).
+    setPeriodos((lista) => (lista.length === 1 ? [{ ...lista[0], tipoDado: tipoDadoPrincipal(novo) }] : lista));
+    setErros({});
+  }
+
+  function alterarPeriodo(chave: number, parcial: Partial<PeriodoForm>) {
+    setPeriodos((lista) => lista.map((periodo) => (periodo.chave === chave ? { ...periodo, ...parcial } : periodo)));
+    setErros({});
+  }
+
+  function limpar() {
+    setTipo('CONSOLIDADA');
+    setCodigo('');
+    setTitulo('');
+    setPeriodos([novoPeriodo('REALIZADO')]);
+    setPrazo(prazoSugerido);
+    setErros({});
+  }
+
+  // UC01/UC03: cria a pesquisa para todo o inventário ativo, gera os links únicos e dispara o e-mail.
+  async function criar() {
+    const encontrados = validar(tipo, codigo, periodos, prazo);
+    setErros(encontrados);
+    if (Object.keys(encontrados).length) {
+      mostrarToast('Revise os campos destacados.', true);
       return;
     }
-    const nova: PesquisaAtiva = {
-      id: `pesq-${Date.now()}`,
-      tipo,
-      estabelecimento: estabelecimentoSelecionado.nome,
-      ciclo,
-      vigencia: `${formatarDataBr(dataInicio)} a ${formatarDataBr(dataFim)}`,
-      canais: canaisResumo,
-      status,
-    };
-    setPesquisasAtivas((prev) => [nova, ...prev]);
-    mostrarToast(
-      status === 'Disparada'
-        ? `Pesquisa criada e disparada para ${estabelecimentoSelecionado.nome}.`
-        : 'Rascunho salvo com sucesso.'
-    );
-  };
 
-  const handleCancelar = () => {
-    setTipo('consolidada');
-    selecionarEstabelecimento(ESTABELECIMENTOS[0]);
-    handleAlterarCiclo(CICLOS[0].label);
-    setEnviarEmail(true);
-    setEnviarWhatsapp(true);
-    setAssuntoEmail(
-      '[Observatório de Turismo] Pesquisa Oficial de Ocupação - Resposta Solicitada'
-    );
-    mostrarToast('Formulário restaurado para os valores iniciais.');
-  };
+    setSalvando(true);
+    try {
+      const resultado = await apiAdmin<PesquisaCriada>('/api/pesquisas', {
+        method: 'POST',
+        body: JSON.stringify({
+          tipo,
+          codigo: codigo.trim() || undefined,
+          titulo: titulo.trim() || undefined,
+          prazoResposta: prazo || undefined,
+          periodos: periodos.map(({ nome, dataInicio, dataFim, tipoDado }) => ({ nome: nome.trim(), dataInicio, dataFim, tipoDado })),
+        }),
+      });
+      setCriada(resultado);
+      limpar();
+      mostrarToast(`Pesquisa ${resultado.pesquisa.codigo} criada para ${resultado.totalConvites} estabelecimentos.`);
+    } catch (falha) {
+      if (falha instanceof ErroApi) {
+        setErros(errosDaApi(falha.campos));
+        mostrarToast(falha.message, true);
+      } else {
+        mostrarToast('Não foi possível criar a pesquisa.', true);
+      }
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  async function copiar(texto: string, id: string) {
+    try {
+      await navigator.clipboard.writeText(texto);
+      setCopiado(id);
+      window.setTimeout(() => setCopiado((atual) => (atual === id ? null : atual)), 2000);
+    } catch {
+      mostrarToast('Não foi possível copiar o link.', true);
+    }
+  }
+
+  async function encerrar(pesquisa: PesquisaResumo) {
+    if (!window.confirm(`Encerrar a pesquisa ${pesquisa.codigo}? Os estabelecimentos não poderão mais responder.`)) return;
+    setEncerrandoId(pesquisa.id);
+    try {
+      await apiAdmin(`/api/pesquisas/${pesquisa.id}/encerrar`, { method: 'POST' });
+      mostrarToast(`Pesquisa ${pesquisa.codigo} encerrada.`);
+      await carregarPesquisas();
+    } catch (falha) {
+      mostrarToast(falha instanceof Error ? falha.message : 'Não foi possível encerrar a pesquisa.', true);
+    } finally {
+      setEncerrandoId(null);
+    }
+  }
+
+  const erro = (campo: string) => (erros[campo] ? <p className="pesquisa-erro-texto">{erros[campo]}</p> : null);
 
   return (
     <div className="pesquisa-page">
@@ -335,38 +284,38 @@ export default function Pesquisa() {
             </div>
             <h1 className="pesquisa-titulo">Criar e Configurar Nova Pesquisa</h1>
             <p className="pesquisa-subtitulo">
-              Defina os parâmetros de coleta, tipologia, vigência, público-alvo e canais
-              de disparo aos estabelecimentos hoteleiros cadastrados no Observatório.
+              Defina o tipo, os períodos de referência e o prazo. A pesquisa é enviada a todos os meios de hospedagem
+              ativos do inventário, cada um com o seu link único.
             </p>
           </div>
 
           <div className="pesquisa-header-acoes">
             <button
               type="button"
-              onClick={() => setModalAtivas(true)}
+              onClick={() => {
+                setModalPesquisas(true);
+                void carregarPesquisas();
+              }}
               className="pesquisa-btn pesquisa-btn-secundario"
             >
               <FileText size={14} />
-              Ver Pesquisas Ativas
-            </button>
-            <button
-              type="button"
-              onClick={() => registrarPesquisa('Disparada')}
-              className="pesquisa-btn pesquisa-btn-primario"
-            >
-              <Send size={14} />
-              Salvar e Disparar Pesquisa
+              Ver Pesquisas
             </button>
           </div>
         </div>
+
+        {erroCarga && (
+          <div className="pesquisa-aviso pesquisa-aviso-erro" role="alert">
+            <AlertTriangle size={16} />
+            <span>{erroCarga}</span>
+          </div>
+        )}
 
         <section className="pesquisa-card">
           <div className="pesquisa-secao-topo">
             <div className="pesquisa-secao-titulo-grupo">
               <span className="pesquisa-passo-badge">1</span>
-              <h2 className="pesquisa-secao-titulo">
-                Tipo de Pesquisa e Natureza dos Dados
-              </h2>
+              <h2 className="pesquisa-secao-titulo">Tipo de Pesquisa e Identificação</h2>
             </div>
             <span className="pesquisa-secao-tag">Metodologia Cadastral</span>
           </div>
@@ -374,21 +323,18 @@ export default function Pesquisa() {
           <div className="pesquisa-tipos-grid">
             <button
               type="button"
-              onClick={() => setTipo('consolidada')}
-              className={`pesquisa-tipo-card ${tipo === 'consolidada' ? 'ativo' : ''}`}
+              onClick={() => escolherTipo('CONSOLIDADA')}
+              className={`pesquisa-tipo-card ${tipo === 'CONSOLIDADA' ? 'ativo' : ''}`}
             >
               <div className="pesquisa-tipo-topo">
                 <div className="pesquisa-tipo-titulo-linha">
                   <History size={16} />
                   <span className="pesquisa-tipo-titulo">Pesquisa Consolidada</span>
                 </div>
-                <span className="pesquisa-radio">
-                  {tipo === 'consolidada' && <span className="pesquisa-radio-ponto" />}
-                </span>
+                <span className="pesquisa-radio">{tipo === 'CONSOLIDADA' && <span className="pesquisa-radio-ponto" />}</span>
               </div>
               <p className="pesquisa-tipo-desc">
-                Dados retroativos e consolidados de taxa de ocupação, diária média (ADR),
-                RevPAR e fluxo de hóspedes de períodos já transcorridos e apurados.
+                Taxa de ocupação realizada em períodos já transcorridos (mês, feriado ou temporada).
               </p>
               <div className="pesquisa-tipo-finalidade">
                 <LineChart size={14} />
@@ -398,24 +344,18 @@ export default function Pesquisa() {
 
             <button
               type="button"
-              onClick={() => setTipo('expectativa')}
-              className={`pesquisa-tipo-card ${tipo === 'expectativa' ? 'ativo' : ''}`}
+              onClick={() => escolherTipo('EXPECTATIVA')}
+              className={`pesquisa-tipo-card ${tipo === 'EXPECTATIVA' ? 'ativo' : ''}`}
             >
               <div className="pesquisa-tipo-topo">
                 <div className="pesquisa-tipo-titulo-linha">
                   <TrendingUp size={16} />
-                  <span className="pesquisa-tipo-titulo">
-                    Pesquisa de Expectativa / Projeção
-                  </span>
+                  <span className="pesquisa-tipo-titulo">Pesquisa de Expectativa / Projeção</span>
                 </div>
-                <span className="pesquisa-radio">
-                  {tipo === 'expectativa' && <span className="pesquisa-radio-ponto" />}
-                </span>
+                <span className="pesquisa-radio">{tipo === 'EXPECTATIVA' && <span className="pesquisa-radio-ponto" />}</span>
               </div>
               <p className="pesquisa-tipo-desc">
-                Estimativas prévias de ocupação hoteleira e intenção de reservas
-                confirmadas para feriados prolongados, alta temporada ou eventos de grande
-                porte.
+                Ocupação esperada (reservas confirmadas) para feriados prolongados, alta temporada ou eventos.
               </p>
               <div className="pesquisa-tipo-finalidade pesquisa-tipo-finalidade-azul">
                 <Sparkles size={14} />
@@ -423,213 +363,244 @@ export default function Pesquisa() {
               </div>
             </button>
           </div>
+
+          <div className="pesquisa-grade-2">
+            <div className="pesquisa-campo">
+              <label className="pesquisa-label" htmlFor="pesquisa-codigo">
+                Número da pesquisa
+              </label>
+              <input
+                id="pesquisa-codigo"
+                type="text"
+                value={codigo}
+                onChange={(e) => {
+                  setCodigo(e.target.value);
+                  setErros({});
+                }}
+                placeholder="Gerado automaticamente (ex.: 001/26)"
+                className={`pesquisa-input${erros.codigo ? ' invalido' : ''}`}
+              />
+              {erro('codigo')}
+            </div>
+            <div className="pesquisa-campo">
+              <label className="pesquisa-label" htmlFor="pesquisa-titulo">
+                Título
+              </label>
+              <input
+                id="pesquisa-titulo"
+                type="text"
+                maxLength={200}
+                value={titulo}
+                onChange={(e) => setTitulo(e.target.value)}
+                placeholder="Gerado a partir do tipo e dos períodos"
+                className={`pesquisa-input${erros.titulo ? ' invalido' : ''}`}
+              />
+              {erro('titulo')}
+            </div>
+          </div>
         </section>
 
         <section className="pesquisa-card">
-          <div className="pesquisa-secao-titulo-grupo">
-            <span className="pesquisa-passo-badge">2</span>
-            <h2 className="pesquisa-secao-titulo">
-              Destinatários e Estabelecimentos Hoteleiros
-            </h2>
+          <div className="pesquisa-secao-topo">
+            <div className="pesquisa-secao-titulo-grupo">
+              <span className="pesquisa-passo-badge">2</span>
+              <h2 className="pesquisa-secao-titulo">Períodos de Referência e Prazo</h2>
+            </div>
+            <span className="pesquisa-secao-tag">Cronograma de Campo</span>
+          </div>
+
+          <p className="pesquisa-ajuda">
+            Cada período vira uma pergunta de taxa de ocupação no formulário. Uma pesquisa Consolidada pode incluir também a
+            expectativa de um feriado próximo (e vice-versa), como no formulário do OTO.
+          </p>
+          {erro('periodos')}
+
+          <div className="pesquisa-periodos">
+            {periodos.map((periodo, indice) => (
+              <div key={periodo.chave} className="pesquisa-periodo-linha">
+                <div className="pesquisa-campo pesquisa-campo-largo">
+                  <label className="pesquisa-label">
+                    Nome do período <span className="pesquisa-obrigatorio">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={160}
+                    value={periodo.nome}
+                    onChange={(e) => alterarPeriodo(periodo.chave, { nome: e.target.value })}
+                    placeholder="Ex.: Outubro/2026, Feriado de Finados 2026"
+                    className={`pesquisa-input${erros[`periodos.${indice}.nome`] || erros[`periodos.${indice}`] ? ' invalido' : ''}`}
+                  />
+                  {erro(`periodos.${indice}.nome`)}
+                  {erro(`periodos.${indice}`)}
+                </div>
+                <div className="pesquisa-campo">
+                  <label className="pesquisa-label">
+                    Início <span className="pesquisa-obrigatorio">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    value={periodo.dataInicio}
+                    onChange={(e) => alterarPeriodo(periodo.chave, { dataInicio: e.target.value })}
+                    className={`pesquisa-input${erros[`periodos.${indice}.dataInicio`] ? ' invalido' : ''}`}
+                  />
+                  {erro(`periodos.${indice}.dataInicio`)}
+                </div>
+                <div className="pesquisa-campo">
+                  <label className="pesquisa-label">
+                    Fim <span className="pesquisa-obrigatorio">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    value={periodo.dataFim}
+                    onChange={(e) => alterarPeriodo(periodo.chave, { dataFim: e.target.value })}
+                    className={`pesquisa-input${erros[`periodos.${indice}.dataFim`] ? ' invalido' : ''}`}
+                  />
+                  {erro(`periodos.${indice}.dataFim`)}
+                </div>
+                <div className="pesquisa-campo">
+                  <label className="pesquisa-label">Dado</label>
+                  <select
+                    value={periodo.tipoDado}
+                    onChange={(e) => alterarPeriodo(periodo.chave, { tipoDado: e.target.value as TipoDado })}
+                    className={`pesquisa-input${erros[`periodos.${indice}.tipoDado`] ? ' invalido' : ''}`}
+                  >
+                    <option value="REALIZADO">Realizado</option>
+                    <option value="ESPERADO">Esperado</option>
+                  </select>
+                  {erro(`periodos.${indice}.tipoDado`)}
+                </div>
+                <button
+                  type="button"
+                  className="pesquisa-btn-remover"
+                  aria-label="Remover período"
+                  onClick={() => setPeriodos((lista) => lista.filter((item) => item.chave !== periodo.chave))}
+                  disabled={periodos.length === 1}
+                >
+                  <Trash2 size={15} />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <div>
+            <button
+              type="button"
+              className="pesquisa-btn pesquisa-btn-link"
+              onClick={() => setPeriodos((lista) => [...lista, novoPeriodo(tipoDadoPrincipal(tipo))])}
+            >
+              <Plus size={14} />
+              Adicionar período
+            </button>
+          </div>
+
+          <div className="pesquisa-grade-2">
+            <div className="pesquisa-campo">
+              <label className="pesquisa-label" htmlFor="pesquisa-prazo">
+                Prazo limite para resposta
+              </label>
+              <input
+                id="pesquisa-prazo"
+                type="date"
+                value={prazo}
+                onChange={(e) => {
+                  setPrazo(e.target.value);
+                  setErros({});
+                }}
+                className={`pesquisa-input${erros.prazoResposta ? ' invalido' : ''}`}
+              />
+              {erro('prazoResposta')}
+              {prazoSugerido && (
+                <p className="pesquisa-ajuda">
+                  Padrão: 5 dias úteis após a abertura ({formatarData(prazoSugerido)}), até 23:59 de Brasília.
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="pesquisa-duracao-barra">
+            <div className="pesquisa-duracao-esquerda">
+              <Clock size={14} />
+              <span>
+                {periodos.length} {periodos.length === 1 ? 'período' : 'períodos'} • {totalDias}{' '}
+                {totalDias === 1 ? 'diária' : 'diárias'} no total
+              </span>
+            </div>
+          </div>
+        </section>
+
+        <section className="pesquisa-card">
+          <div className="pesquisa-secao-topo">
+            <div className="pesquisa-secao-titulo-grupo">
+              <span className="pesquisa-passo-badge">3</span>
+              <h2 className="pesquisa-secao-titulo">Destinatários e Canais de Envio</h2>
+            </div>
+            <span className="pesquisa-secao-tag">Inventário Ativo</span>
           </div>
 
           <div className="pesquisa-alvo-box">
             <div className="pesquisa-alvo-titulo">
               <Building2 size={16} className="pesquisa-icone-azul" />
-              <span>Configuração do Estabelecimento Alvo</span>
+              <span>
+                {inventario
+                  ? `${inventario.total} meios de hospedagem ativos • ${inventario.totalUh.toLocaleString('pt-BR')} UH`
+                  : 'Carregando inventário...'}
+              </span>
             </div>
-
-            <div className="pesquisa-alvo-grid">
-              <div className="pesquisa-campo">
-                <label className="pesquisa-label">
-                  Nome do Estabelecimento <span className="pesquisa-obrigatorio">*</span>
-                </label>
-                <div className="pesquisa-input-busca-wrap">
-                  <Search size={15} className="pesquisa-input-busca-icone" />
-                  <input
-                    type="text"
-                    value={busca}
-                    onFocus={() => setMostrarSugestoes(true)}
-                    onBlur={() => setTimeout(() => setMostrarSugestoes(false), 180)}
-                    onChange={(e) => {
-                      setBusca(e.target.value);
-                      setMostrarSugestoes(true);
-                    }}
-                    placeholder="Buscar por nome, CNPJ ou cidade..."
-                    className="pesquisa-input pesquisa-input-busca"
-                  />
-                </div>
-
-                {mostrarSugestoes && sugestoesFiltradas.length > 0 && (
-                  <div className="pesquisa-sugestoes">
-                    {sugestoesFiltradas.map((est) => (
-                      <button
-                        key={est.id}
-                        type="button"
-                        onMouseDown={() => selecionarEstabelecimento(est)}
-                        className="pesquisa-sugestao-item"
-                      >
-                        <div>
-                          <div className="pesquisa-sugestao-nome">{est.nome}</div>
-                          <div className="pesquisa-sugestao-meta">
-                            CNPJ: {est.cnpj} • {est.cidadeUf}
-                          </div>
-                        </div>
-                        <span className="pesquisa-sugestao-cat">{est.categoria}</span>
-                      </button>
+            {inventario && (
+              <div className="pesquisa-tabela-wrap">
+                <table className="pesquisa-tabela">
+                  <thead>
+                    <tr>
+                      <th>Código</th>
+                      <th>Estabelecimento</th>
+                      <th>Tipo</th>
+                      <th className="col-num">UH</th>
+                      <th>Contatos</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {inventario.estabelecimentos.map((item) => (
+                      <tr key={item.id}>
+                        <td>{item.codigoInterno}</td>
+                        <td>{item.nomeFantasia}</td>
+                        <td>{ROTULO_HOSPEDAGEM[item.tipoHospedagem] ?? item.tipoHospedagem}</td>
+                        <td className="col-num">{item.totalUh}</td>
+                        <td>
+                          <span className={`pesquisa-contato-tag${item.semEmail ? ' ausente' : ''}`}>
+                            <Mail size={12} /> {item.semEmail ? 'Sem e-mail' : 'E-mail'}
+                          </span>
+                          <span className={`pesquisa-contato-tag${item.semWhatsApp ? ' ausente' : ''}`}>
+                            <MessageSquare size={12} /> {item.semWhatsApp ? 'Sem WhatsApp' : 'WhatsApp'}
+                          </span>
+                        </td>
+                      </tr>
                     ))}
-                  </div>
-                )}
-
-                <div className="pesquisa-cnpj-linha">
-                  <MapPin size={12} />
-                  <span>CNPJ: {estabelecimentoSelecionado.cnpj}</span>
-                </div>
+                  </tbody>
+                </table>
               </div>
-
-              <div className="pesquisa-campo">
-                <label className="pesquisa-label">Categoria / Polo Regional</label>
-                <select
-                  value={categoria}
-                  onChange={(e) => setCategoria(e.target.value)}
-                  className="pesquisa-select"
-                >
-                  {CATEGORIAS.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="pesquisa-estabelecimento-card">
-              <div className="pesquisa-estabelecimento-id">
-                <div className="pesquisa-estabelecimento-avatar">
-                  {estabelecimentoSelecionado.sigla}
-                </div>
-                <div>
-                  <div className="pesquisa-estabelecimento-nome-linha">
-                    <span className="pesquisa-estabelecimento-nome">
-                      {estabelecimentoSelecionado.nome}
-                    </span>
-                    {estabelecimentoSelecionado.validado && (
-                      <span className="pesquisa-badge-validado">
-                        Cadastrado e Validado
-                      </span>
-                    )}
-                  </div>
-                  <p className="pesquisa-estabelecimento-sub">
-                    CNPJ: {estabelecimentoSelecionado.cnpj} •{' '}
-                    {estabelecimentoSelecionado.cidadeUf}
-                  </p>
-                </div>
-              </div>
-
-              <div className="pesquisa-estabelecimento-contatos">
-                <div>
-                  <span className="pesquisa-contato-label">Responsável</span>
-                  <span className="pesquisa-contato-valor">
-                    {estabelecimentoSelecionado.responsavel}
-                  </span>
-                </div>
-                <div>
-                  <span className="pesquisa-contato-label">E-mail Notificação</span>
-                  <span className="pesquisa-contato-valor">
-                    {estabelecimentoSelecionado.email}
-                  </span>
-                </div>
-                <div>
-                  <span className="pesquisa-contato-label">WhatsApp Oficial</span>
-                  <span className="pesquisa-contato-valor">
-                    {estabelecimentoSelecionado.whatsapp}
-                  </span>
-                </div>
-              </div>
-            </div>
+            )}
           </div>
 
-          <div className="pesquisa-bloco-interno">
-            <div className="pesquisa-secao-topo">
-              <div className="pesquisa-secao-titulo-grupo">
-                <span className="pesquisa-passo-badge">3</span>
-                <h2 className="pesquisa-secao-titulo">
-                  Vigência e Definição de Períodos
-                </h2>
+          <div className="pesquisa-canais-bloco">
+            <div className="pesquisa-canal-card">
+              <div className="pesquisa-canal-titulo">
+                <Mail size={15} className="pesquisa-icone-azul" />
+                <span>E-mail (automático)</span>
               </div>
-              <span className="pesquisa-secao-tag">Cronograma de Campo</span>
+              <p className="pesquisa-canal-desc">
+                Ao criar, o link único é enviado ao e-mail principal de cada estabelecimento.
+                {semEmail.length > 0 && ` ${semEmail.length} sem e-mail cadastrado.`}
+              </p>
             </div>
-
-            <div className="pesquisa-vigencia-grid">
-              <div className="pesquisa-campo">
-                <label className="pesquisa-label">
-                  Período / Ciclo de Amostragem{' '}
-                  <span className="pesquisa-obrigatorio">*</span>
-                </label>
-                <select
-                  value={ciclo}
-                  onChange={(e) => handleAlterarCiclo(e.target.value)}
-                  className="pesquisa-select-soft"
-                >
-                  {CICLOS.map((c) => (
-                    <option key={c.label} value={c.label}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
+            <div className="pesquisa-canal-card">
+              <div className="pesquisa-canal-titulo">
+                <MessageSquare size={15} className="pesquisa-icone-azul" />
+                <span>WhatsApp (mensagem pronta)</span>
               </div>
-
-              <div className="pesquisa-campo">
-                <label className="pesquisa-label">
-                  Data de Início <span className="pesquisa-obrigatorio">*</span>
-                </label>
-                <input
-                  type="date"
-                  value={dataInicio}
-                  onChange={(e) => setDataInicio(e.target.value)}
-                  className="pesquisa-input-soft"
-                />
-              </div>
-
-              <div className="pesquisa-campo">
-                <label className="pesquisa-label">
-                  Data de Fim <span className="pesquisa-obrigatorio">*</span>
-                </label>
-                <input
-                  type="date"
-                  value={dataFim}
-                  onChange={(e) => setDataFim(e.target.value)}
-                  className="pesquisa-input-soft"
-                />
-              </div>
-
-              <div className="pesquisa-campo">
-                <label className="pesquisa-label">
-                  Prazo Limite para Resposta{' '}
-                  <span className="pesquisa-obrigatorio">*</span>
-                </label>
-                <input
-                  type="date"
-                  value={prazoLimite}
-                  onChange={(e) => setPrazoLimite(e.target.value)}
-                  className="pesquisa-input-soft"
-                />
-              </div>
-            </div>
-
-            <div className="pesquisa-duracao-barra">
-              <div className="pesquisa-duracao-esquerda">
-                <Clock size={14} />
-                <span>
-                  Duração: {duracaoDias} dias | Período de apuração integral
-                </span>
-              </div>
-              <div className="pesquisa-duracao-direita">
-                <span className="pesquisa-ponto-azul" />
-                <span>
-                  Janela de tolerância para fechamento: +{toleranciaDias} dias
-                </span>
-              </div>
+              <p className="pesquisa-canal-desc">
+                A mensagem com o link fica pronta para abrir no WhatsApp de cada estabelecimento.
+                {semWhatsApp.length > 0 && ` ${semWhatsApp.length} sem WhatsApp cadastrado.`}
+              </p>
             </div>
           </div>
 
@@ -638,217 +609,105 @@ export default function Pesquisa() {
               <span className="pesquisa-resumo-kicker">Resumo da Configuração</span>
               <div className="pesquisa-resumo-linha">
                 <span>
-                  Tipo:{' '}
-                  <strong className="destaque-azul">
-                    {tipo === 'consolidada'
-                      ? 'Consolidada (Realizado)'
-                      : 'Expectativa / Projeção'}
-                  </strong>
+                  Tipo: <strong className="destaque-azul">{tipo === 'CONSOLIDADA' ? 'Consolidada (Realizado)' : 'Expectativa / Projeção'}</strong>
                 </span>
                 <span className="pesquisa-kicker-sep">•</span>
                 <span>
-                  Vigência:{' '}
-                  <strong>
-                    {formatarDataBr(dataInicio)} a {formatarDataBr(dataFim)}
-                  </strong>
+                  Prazo: <strong>{prazo ? formatarData(prazo) : '—'}</strong>
                 </span>
               </div>
               <div className="pesquisa-resumo-linha">
                 <span>
-                  Estabelecimento: <strong>{estabelecimentoSelecionado.nome}</strong>
+                  Destinatários: <strong>{inventario ? `${inventario.total} estabelecimentos` : '—'}</strong>
                 </span>
                 <span className="pesquisa-kicker-sep">•</span>
                 <span>
-                  Canais: <strong>{canaisResumo}</strong>
+                  Períodos: <strong>{periodos.map((periodo) => periodo.nome.trim() || 'sem nome').join(', ')}</strong>
                 </span>
               </div>
             </div>
 
             <div className="pesquisa-resumo-acoes">
-              <button
-                type="button"
-                onClick={handleCancelar}
-                className="pesquisa-btn pesquisa-btn-branco"
-              >
-                Cancelar
+              <button type="button" onClick={limpar} className="pesquisa-btn pesquisa-btn-branco" disabled={salvando}>
+                Limpar
               </button>
               <button
                 type="button"
-                onClick={() => registrarPesquisa('Rascunho')}
-                className="pesquisa-btn pesquisa-btn-branco-escuro"
-              >
-                <Save size={14} className="pesquisa-icone-azul" />
-                Salvar Rascunho
-              </button>
-              <button
-                type="button"
-                onClick={() => registrarPesquisa('Disparada')}
+                onClick={() => void criar()}
                 className="pesquisa-btn pesquisa-btn-escuro"
+                disabled={salvando || !inventario}
               >
-                <Rocket size={14} />
-                Confirmar Criação e Disparar Pesquisa
+                {salvando ? <Loader2 size={14} className="pesquisa-girando" /> : <Rocket size={14} />}
+                {salvando ? 'Criando e enviando...' : 'Confirmar Criação e Disparar Pesquisa'}
               </button>
-            </div>
-          </div>
-
-          <div className="pesquisa-bloco-interno">
-            <div className="pesquisa-secao-topo">
-              <div className="pesquisa-secao-titulo-grupo">
-                <span className="pesquisa-passo-badge">4</span>
-                <h2 className="pesquisa-secao-titulo">
-                  Geração de Link Único e Canais de Disparo Automático
-                </h2>
-              </div>
-              <span className="pesquisa-secao-tag">Distribuição Segura</span>
-            </div>
-
-            <div className="pesquisa-link-box">
-              <div className="pesquisa-link-topo">
-                <div className="pesquisa-link-titulo">
-                  <Link2 size={14} className="pesquisa-icone-azul" />
-                  <span>Link Exclusivo do Estabelecimento (Individual):</span>
-                </div>
-                <span className="pesquisa-link-badge">
-                  Personalizado por Estabelecimento
-                </span>
-              </div>
-
-              <div className="pesquisa-link-linha">
-                <div className="pesquisa-link-input-wrap">
-                  <Lock size={14} className="pesquisa-link-lock" />
-                  <input
-                    type="text"
-                    readOnly
-                    value={linkExclusivo}
-                    className="pesquisa-link-input"
-                  />
-                </div>
-                <div className="pesquisa-link-acoes">
-                  <button
-                    type="button"
-                    onClick={handleCopiarLink}
-                    className="pesquisa-btn pesquisa-btn-link"
-                  >
-                    {copiado ? (
-                      <Check size={14} className="pesquisa-icone-sucesso" />
-                    ) : (
-                      <Copy size={14} />
-                    )}
-                    {copiado ? 'Copiado' : 'Copiar Link'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setModalPreview(true)}
-                    className="pesquisa-btn pesquisa-btn-link"
-                  >
-                    <Eye size={14} />
-                    Testar Visualização
-                  </button>
-                </div>
-              </div>
-
-              <div className="pesquisa-link-nota">
-                <Info size={14} />
-                <span>
-                  Cada link gerado possui identificador único vinculado ao cadastro do
-                  hotel ({estabelecimentoSelecionado.nome}). Preenchimentos são atribuídos
-                  automaticamente.
-                </span>
-              </div>
-            </div>
-
-            <div className="pesquisa-canais-bloco">
-              <span className="pesquisa-canais-titulo">
-                Selecione os Canais de Disparo Automático:
-              </span>
-
-              <div className="pesquisa-canal-card">
-                <label className="pesquisa-checkbox-label">
-                  <input
-                    type="checkbox"
-                    checked={enviarEmail}
-                    onChange={(e) => setEnviarEmail(e.target.checked)}
-                    className="pesquisa-checkbox"
-                  />
-                  <Mail size={15} className="pesquisa-icone-azul" />
-                  <span>Enviar por E-mail Institucional</span>
-                </label>
-
-                <div className="pesquisa-assunto-linha">
-                  <span className="pesquisa-assunto-label">Assunto Padrão:</span>
-                  <input
-                    type="text"
-                    disabled={!enviarEmail}
-                    value={assuntoEmail}
-                    onChange={(e) => setAssuntoEmail(e.target.value)}
-                    className="pesquisa-assunto-input"
-                  />
-                </div>
-              </div>
-
-              <div className="pesquisa-canal-card">
-                <label className="pesquisa-checkbox-label">
-                  <input
-                    type="checkbox"
-                    checked={enviarWhatsapp}
-                    onChange={(e) => setEnviarWhatsapp(e.target.checked)}
-                    className="pesquisa-checkbox"
-                  />
-                  <MessageSquare size={15} className="pesquisa-icone-azul" />
-                  <span>Enviar por WhatsApp Oficial</span>
-                </label>
-                <p className="pesquisa-canal-desc">
-                  Dispara mensagem template HSM aprovada contendo o link direto de
-                  preenchimento e data limite aos contatos dos gerentes gerais.
-                </p>
-              </div>
             </div>
           </div>
         </section>
       </div>
 
-      {modalAtivas && (
+      {criada && (
         <div className="pesquisa-modal-overlay">
           <div className="pesquisa-modal">
             <div className="pesquisa-modal-topo">
               <div>
-                <h3 className="pesquisa-modal-titulo">Pesquisas Ativas</h3>
+                <span className="pesquisa-modal-kicker">Pesquisa criada</span>
+                <h3 className="pesquisa-modal-titulo">
+                  {criada.pesquisa.codigo} • {criada.pesquisa.titulo}
+                </h3>
                 <p className="pesquisa-modal-sub">
-                  Coletas disparadas e rascunhos salvos no Observatório
+                  {criada.totalConvites} links únicos gerados • prazo {formatarDataHora(criada.pesquisa.prazoResposta)}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setModalAtivas(false)}
-                className="pesquisa-modal-fechar"
-              >
+              <button type="button" onClick={() => setCriada(null)} className="pesquisa-modal-fechar" aria-label="Fechar">
                 <X size={16} />
               </button>
             </div>
 
+            <div className={`pesquisa-aviso${criada.envio.smtpConfigurado && !criada.envio.emailsComFalha ? '' : ' pesquisa-aviso-alerta'}`}>
+              <Mail size={16} />
+              <span>
+                {criada.envio.smtpConfigurado
+                  ? `${criada.envio.emailsEnviados} e-mail(s) enviado(s)${criada.envio.emailsComFalha ? `, ${criada.envio.emailsComFalha} com falha` : ''}${criada.envio.semEmail ? `, ${criada.envio.semEmail} sem e-mail` : ''}.`
+                  : 'O envio de e-mail não está configurado no servidor (SMTP). Envie os links pelo WhatsApp ou copie-os abaixo; o reenvio fica em Respostas dos Estabelecimentos.'}
+              </span>
+            </div>
+
             <div className="pesquisa-ativas-lista">
-              {pesquisasAtivas.map((item) => (
-                <div key={item.id} className="pesquisa-ativa-item">
-                  <div>
+              {criada.convites.map((convite) => (
+                <div key={convite.id} className="pesquisa-ativa-item">
+                  <div className="pesquisa-ativa-info">
                     <div className="pesquisa-ativa-topo">
-                      <span className="pesquisa-ativa-nome">{item.estabelecimento}</span>
+                      <span className="pesquisa-ativa-nome">{convite.estabelecimento.nomeFantasia}</span>
                       <span
-                        className={`pesquisa-status-badge ${
-                          item.status === 'Disparada'
-                            ? 'pesquisa-status-disparada'
-                            : 'pesquisa-status-rascunho'
-                        }`}
+                        className={`pesquisa-status-badge ${convite.email.status === 'ENVIADO' ? 'pesquisa-status-disparada' : 'pesquisa-status-rascunho'}`}
                       >
-                        {item.status}
+                        {convite.email.status === 'ENVIADO'
+                          ? 'E-mail enviado'
+                          : convite.email.status === 'FALHOU'
+                            ? criada.envio.smtpConfigurado
+                              ? 'Falha no e-mail'
+                              : 'E-mail não enviado'
+                            : convite.email.status === 'SEM_CONTATO'
+                              ? 'Sem e-mail'
+                              : 'E-mail pendente'}
                       </span>
                     </div>
-                    <p className="pesquisa-ativa-meta">
-                      {item.ciclo} • {item.vigencia} • {item.canais}
+                    <p className="pesquisa-ativa-meta pesquisa-link-texto">
+                      <Link2 size={12} /> {convite.link}
                     </p>
                   </div>
-                  <span className="pesquisa-ativa-tipo">
-                    {item.tipo === 'consolidada' ? 'Consolidada' : 'Expectativa'}
-                  </span>
+                  <div className="pesquisa-ativa-acoes">
+                    <button type="button" className="pesquisa-btn pesquisa-btn-link" onClick={() => void copiar(convite.link, convite.id)}>
+                      {copiado === convite.id ? <Check size={14} /> : <Copy size={14} />}
+                      {copiado === convite.id ? 'Copiado' : 'Copiar link'}
+                    </button>
+                    {convite.whatsapp.status === 'PREPARADO' && (
+                      <a className="pesquisa-btn pesquisa-btn-link" href={convite.whatsapp.linkWhatsApp} target="_blank" rel="noreferrer">
+                        <MessageSquare size={14} />
+                        WhatsApp
+                      </a>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -856,64 +715,65 @@ export default function Pesquisa() {
         </div>
       )}
 
-      {modalPreview && (
+      {modalPesquisas && (
         <div className="pesquisa-modal-overlay">
-          <div className="pesquisa-modal pesquisa-modal-pequeno">
+          <div className="pesquisa-modal">
             <div className="pesquisa-modal-topo">
               <div>
-                <span className="pesquisa-modal-kicker">
-                  Pré-visualização do Respondente
-                </span>
-                <h3 className="pesquisa-modal-titulo">
-                  {estabelecimentoSelecionado.nome}
-                </h3>
+                <h3 className="pesquisa-modal-titulo">Pesquisas</h3>
+                <p className="pesquisa-modal-sub">Pesquisas criadas, com prazo e adesão.</p>
               </div>
-              <button
-                type="button"
-                onClick={() => setModalPreview(false)}
-                className="pesquisa-modal-fechar"
-              >
+              <button type="button" onClick={() => setModalPesquisas(false)} className="pesquisa-modal-fechar" aria-label="Fechar">
                 <X size={16} />
               </button>
             </div>
 
-            <div className="pesquisa-preview-box">
-              <p>
-                <strong>Tipo:</strong>{' '}
-                {tipo === 'consolidada'
-                  ? 'Pesquisa Consolidada'
-                  : 'Pesquisa de Expectativa / Projeção'}
-              </p>
-              <p>
-                <strong>Ciclo:</strong> {ciclo}
-              </p>
-              <p>
-                <strong>Vigência:</strong> {formatarDataBr(dataInicio)} a{' '}
-                {formatarDataBr(dataFim)}
-              </p>
-              <p>
-                <strong>Prazo Limite:</strong> {formatarDataBr(prazoLimite)}
-              </p>
-              <p className="pesquisa-preview-url">{linkExclusivo}</p>
-            </div>
-
-            <div className="pesquisa-modal-rodape">
-              <button
-                type="button"
-                onClick={() => setModalPreview(false)}
-                className="pesquisa-btn pesquisa-btn-primario"
-              >
-                Fechar Pré-visualização
-              </button>
+            <div className="pesquisa-ativas-lista">
+              {carregandoPesquisas && pesquisas.length === 0 && <p className="pesquisa-modal-sub">Carregando...</p>}
+              {!carregandoPesquisas && pesquisas.length === 0 && <p className="pesquisa-modal-sub">Nenhuma pesquisa criada ainda.</p>}
+              {pesquisas.map((item) => {
+                const aberta = item.status === 'ABERTA' && !item.prazoVencido;
+                return (
+                  <div key={item.id} className="pesquisa-ativa-item">
+                    <div className="pesquisa-ativa-info">
+                      <div className="pesquisa-ativa-topo">
+                        <span className="pesquisa-ativa-nome">
+                          {item.codigo} • {item.titulo}
+                        </span>
+                        <span className={`pesquisa-status-badge ${aberta ? 'pesquisa-status-disparada' : 'pesquisa-status-rascunho'}`}>
+                          {aberta ? 'Aberta' : 'Encerrada'}
+                        </span>
+                      </div>
+                      <p className="pesquisa-ativa-meta">
+                        {item.periodos.map((periodo) => periodo.nome).join(', ')} • prazo {formatarDataHora(item.prazoResposta)} •{' '}
+                        {item.totalRespondidos}/{item.totalConvites} responderam
+                      </p>
+                    </div>
+                    <div className="pesquisa-ativa-acoes">
+                      <span className="pesquisa-ativa-tipo">{rotuloTipo(item.tipo)}</span>
+                      {aberta && (
+                        <button
+                          type="button"
+                          className="pesquisa-btn pesquisa-btn-branco"
+                          onClick={() => void encerrar(item)}
+                          disabled={encerrandoId !== null}
+                        >
+                          {encerrandoId === item.id ? 'Encerrando...' : 'Encerrar'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
       )}
 
       {toast && (
-        <div className="pesquisa-toast">
-          <CheckCircle2 size={16} className="pesquisa-toast-icone" />
-          <span>{toast}</span>
+        <div className={`pesquisa-toast${toast.erro ? ' pesquisa-toast-erro' : ''}`} role="status">
+          {toast.erro ? <AlertTriangle size={16} className="pesquisa-toast-icone" /> : <CheckCircle2 size={16} className="pesquisa-toast-icone" />}
+          <span>{toast.texto}</span>
         </div>
       )}
     </div>

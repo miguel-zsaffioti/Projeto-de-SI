@@ -1,462 +1,237 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BadgeCheck,
   Banknote,
   BarChart3,
   BedDouble,
+  Calculator,
   CheckCircle2,
   ChevronDown,
   Download,
   Info,
+  Loader2,
   TrendingUp,
   Users,
 } from 'lucide-react';
+import { apiAdmin, baixarArquivoAdmin, ErroApi } from '../lib/api';
+import { baixarBlob, formatarData, formatarDataHora } from '../lib/formatos';
+import { listarPesquisas, nomeDaPesquisa, type PesquisaResumo } from '../lib/pesquisas';
 import './Indicadores.css';
 
-export type PeriodId = 'verao-2025' | 'inverno-2024' | 'feriados-2024';
-export type AuditStatusId = 'homologada' | 'completa';
+type Metodo = 'PONDERADA' | 'ARITMETICA';
+type Categoria = 'GERAL' | 'HOTEL' | 'RESORT' | 'POUSADA';
 
-export interface PeriodOption {
-  id: PeriodId;
-  label: string;
+interface Indicador {
+  codigo: string;
+  dimensao: string;
+  valor: number;
+  unidade: string;
 }
 
-export interface AuditStatusOption {
-  id: AuditStatusId;
-  label: string;
+interface IndicadoresDoPeriodo {
+  periodo: {
+    id: string;
+    nome: string;
+    dataInicio: string;
+    dataFim: string;
+    tipoDado: 'REALIZADO' | 'ESPERADO';
+    diarias: number;
+  };
+  execucaoId: string | null;
+  status: 'CONCLUIDO' | 'FALHOU' | null;
+  calculadoEm: string | null;
+  mensagem: string | null;
+  diariasMediasUsadas: { categoria: Categoria; metodo: Metodo; valor: number | null; origem: string }[];
+  indicadores: Indicador[];
 }
 
-export interface EstablishmentMetric {
+interface IndicadoresDaPesquisa {
+  pesquisaId: string;
+  periodos: IndicadoresDoPeriodo[];
+}
+
+interface PeriodoComIndicadores {
   id: string;
-  category: string;
-  occupancyRate: number;
-  adr: number;
-  revpar: number;
-  auditedUhs: number;
-  offeredBeds: number;
-  indicatorColor: string;
-  isGlobal?: boolean;
+  nome: string;
+  dataInicio: string;
+  dataFim: string;
+  calculado: boolean;
+  importado: boolean;
 }
 
-export interface SeasonSummary {
-  occupancyHighlight: string;
-  peakOccupancy: string;
-  avgStayDuration: string;
-  hotelResponseRate: string;
-}
-
-export interface DashboardDataset {
-  periodId: PeriodId;
-  auditStatusId: AuditStatusId;
-  auditedUhsTotal: number;
-  updatedAt: string;
-  sampleConfidence: string;
-  sampleBadge: string;
-  kpis: {
-    weightedOccupancy: number;
-    occupancyVariation: string;
-    touristFlow: number;
-    generalRevpar: number;
-    generalAdr: number;
-    estimatedRevenueMillions: number;
-  };
-  establishments: EstablishmentMetric[];
-  summary: SeasonSummary;
-}
-
-const PERIOD_OPTIONS: PeriodOption[] = [
-  { id: 'verao-2025', label: 'Alta Temporada - Verão 2025' },
-  { id: 'inverno-2024', label: 'Baixa Temporada - Inverno 2024' },
-  { id: 'feriados-2024', label: 'Feriados Prolongados 2024' },
+const METODOS: { id: Metodo; label: string }[] = [
+  { id: 'PONDERADA', label: 'Diária média ponderada' },
+  { id: 'ARITMETICA', label: 'Diária média aritmética' },
 ];
 
-const AUDIT_STATUS_OPTIONS: AuditStatusOption[] = [
-  { id: 'homologada', label: 'Base 100% Homologada' },
-  { id: 'completa', label: 'Base Completa (Incl. Pendentes)' },
+const CATEGORIAS: { id: Categoria; label: string; cor: string }[] = [
+  { id: 'GERAL', label: 'Geral / Média Global', cor: '#0f2d6b' },
+  { id: 'RESORT', label: 'Resort', cor: '#1d4ed8' },
+  { id: 'HOTEL', label: 'Hotel', cor: '#a5b4fc' },
+  { id: 'POUSADA', label: 'Pousada', cor: '#5eead4' },
 ];
 
-const BASE_DATASETS: Record<PeriodId, DashboardDataset> = {
-  'verao-2025': {
-    periodId: 'verao-2025',
-    auditStatusId: 'homologada',
-    auditedUhsTotal: 1420,
-    updatedAt: '18/02/2025',
-    sampleConfidence: '95% (±2,1%)',
-    sampleBadge: 'Amostra Padronizada',
-    kpis: {
-      weightedOccupancy: 74.8,
-      occupancyVariation: '+4,2%',
-      touristFlow: 184500,
-      generalRevpar: 284.24,
-      generalAdr: 380,
-      estimatedRevenueMillions: 42.8,
-    },
-    establishments: [
-      {
-        id: 'geral',
-        category: 'Geral / Média Global',
-        occupancyRate: 74.8,
-        adr: 380.0,
-        revpar: 284.24,
-        auditedUhs: 1420,
-        offeredBeds: 4260,
-        indicatorColor: '#0f2d6b',
-        isGlobal: true,
-      },
-      {
-        id: 'resort',
-        category: 'Resort / Grande Porte',
-        occupancyRate: 86.5,
-        adr: 680.0,
-        revpar: 588.2,
-        auditedUhs: 320,
-        offeredBeds: 1120,
-        indicatorColor: '#1d4ed8',
-      },
-      {
-        id: 'hotel',
-        category: 'Hotel Convencional',
-        occupancyRate: 78.0,
-        adr: 395.0,
-        revpar: 308.1,
-        auditedUhs: 680,
-        offeredBeds: 2040,
-        indicatorColor: '#a5b4fc',
-      },
-      {
-        id: 'pousada',
-        category: 'Pousada & Meios Compactos',
-        occupancyRate: 65.2,
-        adr: 240.0,
-        revpar: 156.48,
-        auditedUhs: 420,
-        offeredBeds: 1100,
-        indicatorColor: '#5eead4',
-      },
-    ],
-    summary: {
-      occupancyHighlight: '74,8%',
-      peakOccupancy: '91,2% (Fim de Semana)',
-      avgStayDuration: '3,2 diárias',
-      hotelResponseRate: '94,6% de adesão',
-    },
-  },
-  'inverno-2024': {
-    periodId: 'inverno-2024',
-    auditStatusId: 'homologada',
-    auditedUhsTotal: 1360,
-    updatedAt: '05/09/2024',
-    sampleConfidence: '95% (±2,4%)',
-    sampleBadge: 'Amostra Padronizada',
-    kpis: {
-      weightedOccupancy: 58.4,
-      occupancyVariation: '+1,8%',
-      touristFlow: 121300,
-      generalRevpar: 181.04,
-      generalAdr: 310,
-      estimatedRevenueMillions: 26.4,
-    },
-    establishments: [
-      {
-        id: 'geral',
-        category: 'Geral / Média Global',
-        occupancyRate: 58.4,
-        adr: 310.0,
-        revpar: 181.04,
-        auditedUhs: 1360,
-        offeredBeds: 4080,
-        indicatorColor: '#0f2d6b',
-        isGlobal: true,
-      },
-      {
-        id: 'resort',
-        category: 'Resort / Grande Porte',
-        occupancyRate: 67.0,
-        adr: 540.0,
-        revpar: 361.8,
-        auditedUhs: 310,
-        offeredBeds: 1085,
-        indicatorColor: '#1d4ed8',
-      },
-      {
-        id: 'hotel',
-        category: 'Hotel Convencional',
-        occupancyRate: 61.5,
-        adr: 325.0,
-        revpar: 199.88,
-        auditedUhs: 650,
-        offeredBeds: 1950,
-        indicatorColor: '#a5b4fc',
-      },
-      {
-        id: 'pousada',
-        category: 'Pousada & Meios Compactos',
-        occupancyRate: 49.2,
-        adr: 195.0,
-        revpar: 95.94,
-        auditedUhs: 400,
-        offeredBeds: 1045,
-        indicatorColor: '#5eead4',
-      },
-    ],
-    summary: {
-      occupancyHighlight: '58,4%',
-      peakOccupancy: '76,8% (Recesso Escolar)',
-      avgStayDuration: '2,6 diárias',
-      hotelResponseRate: '92,1% de adesão',
-    },
-  },
-  'feriados-2024': {
-    periodId: 'feriados-2024',
-    auditStatusId: 'homologada',
-    auditedUhsTotal: 1450,
-    updatedAt: '12/12/2024',
-    sampleConfidence: '95% (±1,9%)',
-    sampleBadge: 'Amostra Padronizada',
-    kpis: {
-      weightedOccupancy: 82.6,
-      occupancyVariation: '+6,5%',
-      touristFlow: 212800,
-      generalRevpar: 346.92,
-      generalAdr: 420,
-      estimatedRevenueMillions: 51.2,
-    },
-    establishments: [
-      {
-        id: 'geral',
-        category: 'Geral / Média Global',
-        occupancyRate: 82.6,
-        adr: 420.0,
-        revpar: 346.92,
-        auditedUhs: 1450,
-        offeredBeds: 4350,
-        indicatorColor: '#0f2d6b',
-        isGlobal: true,
-      },
-      {
-        id: 'resort',
-        category: 'Resort / Grande Porte',
-        occupancyRate: 92.4,
-        adr: 745.0,
-        revpar: 688.38,
-        auditedUhs: 330,
-        offeredBeds: 1155,
-        indicatorColor: '#1d4ed8',
-      },
-      {
-        id: 'hotel',
-        category: 'Hotel Convencional',
-        occupancyRate: 84.5,
-        adr: 430.0,
-        revpar: 363.35,
-        auditedUhs: 700,
-        offeredBeds: 2100,
-        indicatorColor: '#a5b4fc',
-      },
-      {
-        id: 'pousada',
-        category: 'Pousada & Meios Compactos',
-        occupancyRate: 74.8,
-        adr: 275.0,
-        revpar: 205.7,
-        auditedUhs: 420,
-        offeredBeds: 1095,
-        indicatorColor: '#5eead4',
-      },
-    ],
-    summary: {
-      occupancyHighlight: '82,6%',
-      peakOccupancy: '96,4% (Feriado Nacional)',
-      avgStayDuration: '3,5 diárias',
-      hotelResponseRate: '96,2% de adesão',
-    },
-  },
-};
+// Faixas de ocupação da planilha do OTO (aba TABULAÇÃO).
+const FAIXAS = [
+  { id: 'EXCELENTE', label: 'Excelente (81–100%)' },
+  { id: 'OTIMA', label: 'Ótima (61–80%)' },
+  { id: 'BOA', label: 'Boa (41–60%)' },
+  { id: 'REGULAR', label: 'Regular (21–40%)' },
+  { id: 'RUIM', label: 'Ruim (0–20%)' },
+];
 
-const formatPercent = (value: number): string =>
-  `${value.toLocaleString('pt-BR', {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  })}%`;
+const formatPercent = (value: number | null): string =>
+  value === null
+    ? '—'
+    : `${value.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
 
-const formatCurrency = (value: number): string =>
-  `R$ ${value.toLocaleString('pt-BR', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+const formatCurrency = (value: number | null): string =>
+  value === null
+    ? '—'
+    : `R$ ${value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-const formatCurrencyInt = (value: number): string =>
-  `R$ ${Math.round(value).toLocaleString('pt-BR')}`;
+const formatInteger = (value: number | null): string =>
+  value === null ? '—' : value.toLocaleString('pt-BR', { maximumFractionDigits: 0 });
 
-const formatInteger = (value: number): string =>
-  value.toLocaleString('pt-BR', { maximumFractionDigits: 0 });
+const formatMillions = (value: number | null): string =>
+  value === null
+    ? '—'
+    : `R$ ${(value / 1_000_000).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} Mi`;
 
-const formatMillions = (value: number): string =>
-  `R$ ${value.toLocaleString('pt-BR', {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  })} Mi`;
-
-function getActiveDataset(
-  periodId: PeriodId,
-  auditStatusId: AuditStatusId
-): DashboardDataset {
-  const base = BASE_DATASETS[periodId];
-  if (auditStatusId === 'homologada') {
-    return base;
-  }
-
-  const extraUhsByRow: Record<string, { uhs: number; beds: number }> = {
-    resort: { uhs: 20, beds: 70 },
-    hotel: { uhs: 45, beds: 135 },
-    pousada: { uhs: 35, beds: 95 },
-  };
-
-  const adjustedRows = base.establishments.map((row) => {
-    if (row.isGlobal) {
-      const occ = Number((row.occupancyRate - 0.9).toFixed(1));
-      const adr = Number((row.adr - 6).toFixed(2));
-      const revpar = Number(((adr * occ) / 100).toFixed(2));
-      return {
-        ...row,
-        occupancyRate: occ,
-        adr,
-        revpar,
-        auditedUhs: row.auditedUhs + 100,
-        offeredBeds: row.offeredBeds + 300,
-      };
-    }
-
-    const extra = extraUhsByRow[row.id] ?? { uhs: 0, beds: 0 };
-    const occ = Number((row.occupancyRate - 0.8).toFixed(1));
-    const adr = Number((row.adr - 5).toFixed(2));
-    const revpar = Number(((adr * occ) / 100).toFixed(2));
-
-    return {
-      ...row,
-      occupancyRate: occ,
-      adr,
-      revpar,
-      auditedUhs: row.auditedUhs + extra.uhs,
-      offeredBeds: row.offeredBeds + extra.beds,
-    };
-  });
-
-  const globalRow = adjustedRows[0];
-
-  return {
-    ...base,
-    auditStatusId: 'completa',
-    auditedUhsTotal: base.auditedUhsTotal + 100,
-    sampleConfidence: '95% (±2,8%)',
-    sampleBadge: 'Inclui Pendentes',
-    kpis: {
-      weightedOccupancy: globalRow.occupancyRate,
-      occupancyVariation: base.kpis.occupancyVariation,
-      touristFlow: base.kpis.touristFlow + 6400,
-      generalRevpar: globalRow.revpar,
-      generalAdr: Math.round(globalRow.adr),
-      estimatedRevenueMillions: Number(
-        (base.kpis.estimatedRevenueMillions + 1.4).toFixed(1)
-      ),
-    },
-    establishments: adjustedRows,
-    summary: {
-      ...base.summary,
-      occupancyHighlight: formatPercent(globalRow.occupancyRate),
-      hotelResponseRate: '98,1% de adesão',
-    },
-  };
+function mensagemDeErro(erro: unknown, padrao: string) {
+  return erro instanceof Error ? erro.message : padrao;
 }
 
 export default function Indicadores() {
-  const [selectedPeriod, setSelectedPeriod] = useState<PeriodId>('verao-2025');
-  const [selectedAuditStatus, setSelectedAuditStatus] =
-    useState<AuditStatusId>('homologada');
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [pesquisas, setPesquisas] = useState<PesquisaResumo[]>([]);
+  const [pesquisaId, setPesquisaId] = useState('');
+  const [dados, setDados] = useState<IndicadoresDaPesquisa | null>(null);
+  const [periodoId, setPeriodoId] = useState('');
+  const [metodo, setMetodo] = useState<Metodo>('PONDERADA');
+  const [carregando, setCarregando] = useState(true);
+  const [calculando, setCalculando] = useState(false);
+  const [exportando, setExportando] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ texto: string; erro: boolean } | null>(null);
+  const [periodosExportacao, setPeriodosExportacao] = useState<PeriodoComIndicadores[]>([]);
+  const [selecionadosExportacao, setSelecionadosExportacao] = useState<string[]>([]);
 
-  const dataset = useMemo(
-    () => getActiveDataset(selectedPeriod, selectedAuditStatus),
-    [selectedPeriod, selectedAuditStatus]
-  );
-
-  const selectedPeriodLabel = useMemo(
-    () =>
-      PERIOD_OPTIONS.find((p) => p.id === selectedPeriod)?.label ??
-      'Alta Temporada - Verão 2025',
-    [selectedPeriod]
-  );
-
-  const selectedAuditLabel = useMemo(
-    () =>
-      AUDIT_STATUS_OPTIONS.find((s) => s.id === selectedAuditStatus)?.label ??
-      'Base 100% Homologada',
-    [selectedAuditStatus]
-  );
-
-  const triggerToast = (message: string) => {
-    setToastMessage(message);
-    window.setTimeout(() => {
-      setToastMessage((current) => (current === message ? null : current));
-    }, 3200);
+  const mostrarToast = (texto: string, comErro = false) => {
+    setToast({ texto, erro: comErro });
+    window.setTimeout(() => setToast((atual) => (atual?.texto === texto ? null : atual)), 3600);
   };
 
-  const handleExportCsv = () => {
+  const carregarPeriodosExportacao = useCallback(async () => {
     try {
-      const headers = [
-        'Tipo / Categoria',
-        'Taxa de Ocupação (%)',
-        'Diária Média (ADR - BRL)',
-        'RevPAR Calculado (BRL)',
-        'UHs Auditadas',
-        'Leitos Ofertados',
-      ];
-
-      const rows = dataset.establishments.map((item) => [
-        `"${item.category}"`,
-        formatPercent(item.occupancyRate),
-        formatCurrency(item.adr),
-        formatCurrency(item.revpar),
-        `${formatInteger(item.auditedUhs)} UHs`,
-        formatInteger(item.offeredBeds),
-      ]);
-
-      const metaRows = [
-        [`"Observatório de Turismo - Indicadores Consolidados de Turismo"`],
-        [`"Período: ${selectedPeriodLabel}"`],
-        [`"Status de Auditoria: ${selectedAuditLabel}"`],
-        [`"Atualizado em: ${dataset.updatedAt}"`],
-        [],
-      ];
-
-      const csvLines = [
-        ...metaRows.map((r) => r.join(';')),
-        headers.join(';'),
-        ...rows.map((r) => r.join(';')),
-      ];
-
-      const bom = '\uFEFF';
-      const blob = new Blob([bom + csvLines.join('\n')], {
-        type: 'text/csv;charset=utf-8;',
-      });
-
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute(
-        'download',
-        `indicadores-turismo-${selectedPeriod}-${selectedAuditStatus}.csv`
-      );
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-
-      triggerToast('Relatório CSV exportado com sucesso.');
+      setPeriodosExportacao(await apiAdmin<PeriodoComIndicadores[]>('/api/indicadores/periodos'));
     } catch {
-      triggerToast('Não foi possível exportar o arquivo no momento.');
+      setPeriodosExportacao([]);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    listarPesquisas()
+      .then((lista) => {
+        setPesquisas(lista);
+        setPesquisaId(lista[0]?.id ?? '');
+        if (!lista.length) setCarregando(false);
+      })
+      .catch((falha: unknown) => {
+        setErro(mensagemDeErro(falha, 'Não foi possível carregar as pesquisas.'));
+        setCarregando(false);
+      });
+    void carregarPeriodosExportacao();
+  }, [carregarPeriodosExportacao]);
+
+  const carregarIndicadores = useCallback(async (id: string) => {
+    if (!id) return;
+    setCarregando(true);
+    setErro(null);
+    try {
+      const resposta = await apiAdmin<IndicadoresDaPesquisa>(`/api/pesquisas/${id}/indicadores`);
+      setDados(resposta);
+      setPeriodoId((atual) =>
+        resposta.periodos.some((item) => item.periodo.id === atual) ? atual : (resposta.periodos[0]?.periodo.id ?? ''),
+      );
+    } catch (falha) {
+      setDados(null);
+      setErro(mensagemDeErro(falha, 'Não foi possível carregar os indicadores.'));
+    } finally {
+      setCarregando(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void carregarIndicadores(pesquisaId);
+  }, [pesquisaId, carregarIndicadores]);
+
+  const pesquisa = pesquisas.find((item) => item.id === pesquisaId) ?? null;
+  const atual = dados?.periodos.find((item) => item.periodo.id === periodoId) ?? null;
+  const temIndicadores = atual?.status === 'CONCLUIDO' && atual.indicadores.length > 0;
+  const algumCalculado = dados?.periodos.some((item) => item.status === 'CONCLUIDO') ?? false;
+
+  const valor = useMemo(() => {
+    const mapa = new Map((atual?.indicadores ?? []).map((item) => [`${item.codigo}:${item.dimensao}`, item.valor]));
+    return (codigo: string, dimensao = 'TOTAL') => mapa.get(`${codigo}:${dimensao}`) ?? null;
+  }, [atual]);
+
+  const diaria = (categoria: Categoria) =>
+    atual?.diariasMediasUsadas.find((item) => item.categoria === categoria && item.metodo === metodo)?.valor ?? null;
+
+  const ocupacaoGeral = valor('TAXA_OCUPACAO_PONDERADA');
+  const turistasTotal = valor('TURISTAS_TOTAL');
+  const revparGeral = valor(`REVPAR_${metodo}`, 'GERAL');
+  const receitaGeral = valor(`RECEITA_ESTIMADA_${metodo}`, 'GERAL');
+  const respondentes = valor('ESTABELECIMENTOS_RESPONDENTES');
+  const totalConvites = pesquisa?.totalConvites ?? null;
+
+  // UC09: calcula (ou recalcula) os indicadores de todos os períodos da pesquisa com os parâmetros ativos.
+  async function calcular() {
+    if (!pesquisaId) return;
+    setCalculando(true);
+    try {
+      const resultado = await apiAdmin<IndicadoresDaPesquisa>(`/api/pesquisas/${pesquisaId}/indicadores/calcular`, {
+        method: 'POST',
+      });
+      setDados(resultado);
+      setPeriodoId((anterior) =>
+        resultado.periodos.some((item) => item.periodo.id === anterior) ? anterior : (resultado.periodos[0]?.periodo.id ?? ''),
+      );
+      const falhas = resultado.periodos.filter((item) => item.status === 'FALHOU').length;
+      mostrarToast(
+        falhas ? `Cálculo concluído com ${falhas} período(s) sem respondentes.` : 'Indicadores calculados com sucesso.',
+        falhas > 0,
+      );
+      void carregarPeriodosExportacao();
+    } catch (falha) {
+      mostrarToast(mensagemDeErro(falha, 'Não foi possível calcular os indicadores.'), true);
+    } finally {
+      setCalculando(false);
+    }
+  }
+
+  async function exportar(caminho: string, nomeArquivo: string) {
+    setExportando(true);
+    try {
+      baixarBlob(await baixarArquivoAdmin(caminho), nomeArquivo);
+      mostrarToast('Relatório CSV exportado com sucesso.');
+    } catch (falha) {
+      mostrarToast(falha instanceof ErroApi ? falha.message : 'Não foi possível exportar o arquivo no momento.', true);
+    } finally {
+      setExportando(false);
+    }
+  }
+
+  function alternarPeriodoExportacao(id: string) {
+    setSelecionadosExportacao((lista) => (lista.includes(id) ? lista.filter((item) => item !== id) : [...lista, id]));
+  }
+
+  const fluxo = [
+    { label: 'Meios de hospedagem regulares', valor: valor('TURISTAS_MEIOS_REGULARES') },
+    { label: 'Rede de hospedagem complementar (RHC)', valor: valor('TURISTAS_RHC') },
+    { label: 'Day use', valor: valor('TURISTAS_DAY_USE') },
+  ];
 
   return (
     <div className="indicadores-page">
@@ -464,49 +239,55 @@ export default function Indicadores() {
         <div className="indicadores-header">
           <div className="indicadores-header-info">
             <div className="indicadores-kicker">
-              <span className="indicadores-kicker-destaque">
-                RELATÓRIO EXECUTIVO
-              </span>
+              <span className="indicadores-kicker-destaque">RELATÓRIO EXECUTIVO</span>
               <span>•</span>
-              <span>Série Histórica Consolidada</span>
+              <span>{pesquisa ? pesquisa.codigo : 'Série Histórica Consolidada'}</span>
             </div>
-            <h1 className="indicadores-titulo">
-              Indicadores Consolidados de Turismo
-            </h1>
+            <h1 className="indicadores-titulo">Indicadores Consolidados de Turismo</h1>
             <p className="indicadores-subtitulo">
-              Métricas consolidadas de ocupação, fluxo e desempenho financeiro
-              por período e segmento.
+              Métricas consolidadas de ocupação, fluxo e desempenho financeiro por período e segmento.
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="indicadores-btn-exportar"
-          >
-            <Download size={14} strokeWidth={2.2} />
-            <span>Exportar Relatório (.csv / .xlsx)</span>
-          </button>
+          <div className="indicadores-header-acoes">
+            <button
+              type="button"
+              onClick={() => void calcular()}
+              className="indicadores-btn-calcular"
+              disabled={!pesquisaId || calculando}
+            >
+              {calculando ? <Loader2 size={14} className="indicadores-girando" /> : <Calculator size={14} strokeWidth={2.2} />}
+              <span>{algumCalculado ? 'Recalcular indicadores' : 'Calcular indicadores'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void exportar(`/api/pesquisas/${pesquisaId}/indicadores/exportar.csv`, `indicadores-${pesquisa?.codigo ?? pesquisaId}.csv`)}
+              className="indicadores-btn-exportar"
+              disabled={!algumCalculado || exportando}
+            >
+              <Download size={14} strokeWidth={2.2} />
+              <span>Exportar pesquisa (.csv)</span>
+            </button>
+          </div>
         </div>
 
-        <section
-          aria-label="Filtros e status de auditoria"
-          className="indicadores-filtros-card"
-        >
+        <section aria-label="Filtros" className="indicadores-filtros-card">
           <div className="indicadores-filtro-grupo">
-            <label htmlFor="period-select" className="indicadores-filtro-label">
-              Período &amp; Ciclo de Amostragem
+            <label htmlFor="pesquisa-select" className="indicadores-filtro-label">
+              Pesquisa
             </label>
             <div className="indicadores-select-wrapper">
               <select
-                id="period-select"
-                value={selectedPeriod}
-                onChange={(e) => setSelectedPeriod(e.target.value as PeriodId)}
+                id="pesquisa-select"
+                value={pesquisaId}
+                onChange={(e) => setPesquisaId(e.target.value)}
                 className="indicadores-select"
+                disabled={!pesquisas.length}
               >
-                {PERIOD_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
+                {pesquisas.length === 0 && <option value="">Nenhuma pesquisa criada</option>}
+                {pesquisas.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {nomeDaPesquisa(item)}
                   </option>
                 ))}
               </select>
@@ -515,19 +296,39 @@ export default function Indicadores() {
           </div>
 
           <div className="indicadores-filtro-grupo">
-            <label htmlFor="audit-select" className="indicadores-filtro-label">
-              Status de Auditoria
+            <label htmlFor="period-select" className="indicadores-filtro-label">
+              Período de referência
             </label>
             <div className="indicadores-select-wrapper">
               <select
-                id="audit-select"
-                value={selectedAuditStatus}
-                onChange={(e) =>
-                  setSelectedAuditStatus(e.target.value as AuditStatusId)
-                }
+                id="period-select"
+                value={periodoId}
+                onChange={(e) => setPeriodoId(e.target.value)}
+                className="indicadores-select"
+                disabled={!dados?.periodos.length}
+              >
+                {(dados?.periodos ?? []).map(({ periodo }) => (
+                  <option key={periodo.id} value={periodo.id}>
+                    {periodo.nome} ({formatarData(periodo.dataInicio)} a {formatarData(periodo.dataFim)})
+                  </option>
+                ))}
+              </select>
+              <ChevronDown size={14} className="indicadores-select-icone" />
+            </div>
+          </div>
+
+          <div className="indicadores-filtro-grupo">
+            <label htmlFor="metodo-select" className="indicadores-filtro-label">
+              Método da diária média
+            </label>
+            <div className="indicadores-select-wrapper">
+              <select
+                id="metodo-select"
+                value={metodo}
+                onChange={(e) => setMetodo(e.target.value as Metodo)}
                 className="indicadores-select"
               >
-                {AUDIT_STATUS_OPTIONS.map((opt) => (
+                {METODOS.map((opt) => (
                   <option key={opt.id} value={opt.id}>
                     {opt.label}
                   </option>
@@ -538,258 +339,310 @@ export default function Indicadores() {
           </div>
 
           <div className="indicadores-auditoria-meta">
-            <BadgeCheck
-              size={18}
-              strokeWidth={2}
-              className="indicadores-auditoria-icone"
-            />
+            <BadgeCheck size={18} strokeWidth={2} className="indicadores-auditoria-icone" />
             <div className="indicadores-auditoria-texto">
               <span className="indicadores-auditoria-titulo">
-                {formatInteger(dataset.auditedUhsTotal)} UHs Auditadas
+                {respondentes !== null && totalConvites !== null
+                  ? `${formatInteger(respondentes)} de ${formatInteger(totalConvites)} respondentes`
+                  : 'Sem cálculo'}
               </span>
               <span className="indicadores-auditoria-data">
-                Atualizado em {dataset.updatedAt}
+                {atual?.calculadoEm ? `Calculado em ${formatarDataHora(atual.calculadoEm)}` : 'Ainda não calculado'}
               </span>
             </div>
           </div>
         </section>
 
-        <section
-          aria-label="Indicadores principais"
-          className="indicadores-kpi-grid"
-        >
-          <article className="indicadores-kpi-card">
-            <div className="indicadores-kpi-body">
-              <div className="indicadores-kpi-topo">
-                <h2 className="indicadores-kpi-label">OCUPAÇÃO PONDERADA</h2>
-                <div className="indicadores-kpi-icone">
-                  <BedDouble size={16} strokeWidth={2} />
-                </div>
-              </div>
-              <div className="indicadores-kpi-valor-linha">
-                <span className="indicadores-kpi-valor">
-                  {formatPercent(dataset.kpis.weightedOccupancy)}
-                </span>
-                <span className="indicadores-kpi-badge">
-                  {dataset.kpis.occupancyVariation}
-                </span>
-              </div>
-            </div>
-            <div className="indicadores-kpi-rodape">
-              Ponderada pela quantidade total de leitos disponíveis
-            </div>
-          </article>
-
-          <article className="indicadores-kpi-card">
-            <div className="indicadores-kpi-body">
-              <div className="indicadores-kpi-topo">
-                <h2 className="indicadores-kpi-label">FLUXO DE TURISTAS</h2>
-                <div className="indicadores-kpi-icone">
-                  <Users size={16} strokeWidth={2} />
-                </div>
-              </div>
-              <div className="indicadores-kpi-valor-linha">
-                <span className="indicadores-kpi-valor">
-                  {formatInteger(dataset.kpis.touristFlow)}
-                </span>
-                <span className="indicadores-kpi-unidade">visitantes</span>
-              </div>
-            </div>
-            <div className="indicadores-kpi-rodape">
-              Fluxo estimado no período com base em pernoites e ocupação
-            </div>
-          </article>
-
-          <article className="indicadores-kpi-card">
-            <div className="indicadores-kpi-body">
-              <div className="indicadores-kpi-topo">
-                <h2 className="indicadores-kpi-label">REVPAR GERAL</h2>
-                <div className="indicadores-kpi-icone">
-                  <BarChart3 size={16} strokeWidth={2} />
-                </div>
-              </div>
-              <div className="indicadores-kpi-valor-linha">
-                <span className="indicadores-kpi-valor">
-                  {formatCurrency(dataset.kpis.generalRevpar)}
-                </span>
-              </div>
-            </div>
-            <div className="indicadores-kpi-rodape indicadores-kpi-rodape-formula">
-              ADR ({formatCurrencyInt(dataset.kpis.generalAdr)}) × Ocupação (
-              {formatPercent(dataset.kpis.weightedOccupancy)})
-            </div>
-          </article>
-
-          <article className="indicadores-kpi-card">
-            <div className="indicadores-kpi-body">
-              <div className="indicadores-kpi-topo">
-                <h2 className="indicadores-kpi-label">
-                  RECEITA ESTIMADA SETOR
-                </h2>
-                <div className="indicadores-kpi-icone">
-                  <Banknote size={16} strokeWidth={2} />
-                </div>
-              </div>
-              <div className="indicadores-kpi-valor-linha">
-                <span className="indicadores-kpi-valor indicadores-kpi-valor-destaque">
-                  {formatMillions(dataset.kpis.estimatedRevenueMillions)}
-                </span>
-                <span className="indicadores-kpi-unidade">BRL</span>
-              </div>
-            </div>
-            <div className="indicadores-kpi-rodape">
-              Projeção financeira total de hospedagem para o período
-            </div>
-          </article>
-        </section>
-
-        <section
-          aria-label="RevPAR por Tipo de Estabelecimento"
-          className="indicadores-revpar-card"
-        >
-          <div className="indicadores-revpar-header">
-            <div className="indicadores-revpar-titulo-grupo">
-              <div className="indicadores-revpar-titulo-linha">
-                <h2 className="indicadores-revpar-titulo">
-                  RevPAR por Tipo de Estabelecimento
-                </h2>
-                <span className="indicadores-tag-amostra">
-                  {dataset.sampleBadge}
-                </span>
-              </div>
-              <p className="indicadores-revpar-subtitulo">
-                Desagregação analítica de diária média (ADR), conversão de
-                leitos e rendimento por UH disponível.
-              </p>
-            </div>
-
-            <div className="indicadores-revpar-formula">
-              <Info size={14} className="indicadores-revpar-formula-icone" />
-              <span>Fórmula: ADR × Taxa de Ocupação</span>
-            </div>
+        {erro && (
+          <div className="indicadores-aviso indicadores-aviso-erro" role="alert">
+            <AlertTriangle size={16} />
+            <span>{erro}</span>
           </div>
+        )}
 
-          <div className="indicadores-tabela-wrapper">
-            <table className="indicadores-tabela">
-              <thead>
-                <tr>
-                  <th scope="col">TIPO / CATEGORIA</th>
-                  <th scope="col" className="col-num">
-                    TAXA DE OCUPAÇÃO
-                  </th>
-                  <th scope="col" className="col-num">
-                    DIÁRIA MÉDIA (ADR)
-                  </th>
-                  <th scope="col" className="col-num">
-                    REVPAR CALCULADO
-                  </th>
-                  <th scope="col" className="col-num">
-                    UHS AUDITADAS
-                  </th>
-                  <th scope="col" className="col-num">
-                    LEITOS OFERTADOS
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {dataset.establishments.map((row) => (
-                  <tr
-                    key={row.id}
-                    className={row.isGlobal ? 'linha-destaque' : undefined}
-                  >
-                    <td>
-                      <div className="indicadores-celula-categoria">
-                        <span
-                          className={`indicadores-ponto ${
-                            row.isGlobal ? 'indicadores-ponto-geral' : ''
-                          }`}
-                          style={{ backgroundColor: row.indicatorColor }}
-                          aria-hidden="true"
-                        />
-                        <span>{row.category}</span>
-                      </div>
-                    </td>
-                    <td className="col-num">
-                      {formatPercent(row.occupancyRate)}
-                    </td>
-                    <td className="col-num">{formatCurrency(row.adr)}</td>
-                    <td className="col-num indicadores-revpar-valor">
-                      {formatCurrency(row.revpar)}
-                    </td>
-                    <td className="col-num">
-                      {formatInteger(row.auditedUhs)} UHs
-                    </td>
-                    <td className="col-num">
-                      {formatInteger(row.offeredBeds)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        {!erro && !carregando && pesquisas.length === 0 && (
+          <div className="indicadores-aviso" role="status">
+            <Info size={16} />
+            <span>Nenhuma pesquisa criada ainda. Crie uma pesquisa e aguarde as respostas para calcular os indicadores.</span>
           </div>
+        )}
 
-          <div className="indicadores-revpar-rodape">
+        {!erro && !carregando && atual && !temIndicadores && (
+          <div className={`indicadores-aviso${atual.status === 'FALHOU' ? ' indicadores-aviso-erro' : ''}`} role="status">
+            {atual.status === 'FALHOU' ? <AlertTriangle size={16} /> : <Info size={16} />}
             <span>
-              * RevPAR = Revenue Per Available Room. Diárias apuradas conforme
-              notas fiscais e declaração formal dos meios homologados.
+              {atual.status === 'FALHOU'
+                ? `O último cálculo deste período falhou: ${atual.mensagem ?? 'sem respondentes.'}`
+                : 'Os indicadores deste período ainda não foram calculados. Use "Calcular indicadores" quando houver respostas.'}
             </span>
-            <span>Confiança Amostral: {dataset.sampleConfidence}</span>
           </div>
-        </section>
+        )}
 
-        <section
-          aria-label="Síntese Analítica"
-          className="indicadores-sintese-card"
-        >
+        {temIndicadores && atual?.mensagem && (
+          <div className="indicadores-aviso" role="status">
+            <Info size={16} />
+            <span>{atual.mensagem}</span>
+          </div>
+        )}
+
+        {carregando && (
+          <div className="indicadores-aviso" role="status">
+            <Loader2 size={16} className="indicadores-girando" />
+            <span>Carregando indicadores...</span>
+          </div>
+        )}
+
+        {temIndicadores && atual && (
+          <>
+            <section aria-label="Indicadores principais" className="indicadores-kpi-grid">
+              <article className="indicadores-kpi-card">
+                <div className="indicadores-kpi-body">
+                  <div className="indicadores-kpi-topo">
+                    <h2 className="indicadores-kpi-label">OCUPAÇÃO PONDERADA</h2>
+                    <div className="indicadores-kpi-icone">
+                      <BedDouble size={16} strokeWidth={2} />
+                    </div>
+                  </div>
+                  <div className="indicadores-kpi-valor-linha">
+                    <span className="indicadores-kpi-valor">{formatPercent(ocupacaoGeral)}</span>
+                    <span className="indicadores-kpi-badge">{atual.periodo.tipoDado === 'ESPERADO' ? 'Expectativa' : 'Realizado'}</span>
+                  </div>
+                </div>
+                <div className="indicadores-kpi-rodape">Ponderada pela quantidade de leitos dos respondentes</div>
+              </article>
+
+              <article className="indicadores-kpi-card">
+                <div className="indicadores-kpi-body">
+                  <div className="indicadores-kpi-topo">
+                    <h2 className="indicadores-kpi-label">FLUXO DE TURISTAS</h2>
+                    <div className="indicadores-kpi-icone">
+                      <Users size={16} strokeWidth={2} />
+                    </div>
+                  </div>
+                  <div className="indicadores-kpi-valor-linha">
+                    <span className="indicadores-kpi-valor">{formatInteger(turistasTotal)}</span>
+                    <span className="indicadores-kpi-unidade">turistas</span>
+                  </div>
+                </div>
+                <div className="indicadores-kpi-rodape">
+                  {formatInteger(valor('TURISTAS_POR_DIA'))} turistas/dia em {atual.periodo.diarias}{' '}
+                  {atual.periodo.diarias === 1 ? 'diária' : 'diárias'}
+                </div>
+              </article>
+
+              <article className="indicadores-kpi-card">
+                <div className="indicadores-kpi-body">
+                  <div className="indicadores-kpi-topo">
+                    <h2 className="indicadores-kpi-label">REVPAR GERAL</h2>
+                    <div className="indicadores-kpi-icone">
+                      <BarChart3 size={16} strokeWidth={2} />
+                    </div>
+                  </div>
+                  <div className="indicadores-kpi-valor-linha">
+                    <span className="indicadores-kpi-valor">{formatCurrency(revparGeral)}</span>
+                  </div>
+                </div>
+                <div className="indicadores-kpi-rodape indicadores-kpi-rodape-formula">
+                  Diária ({formatCurrency(diaria('GERAL'))}) × Ocupação ({formatPercent(valor('TAXA_OCUPACAO_POR_TIPO', 'GERAL'))})
+                </div>
+              </article>
+
+              <article className="indicadores-kpi-card">
+                <div className="indicadores-kpi-body">
+                  <div className="indicadores-kpi-topo">
+                    <h2 className="indicadores-kpi-label">RECEITA ESTIMADA SETOR</h2>
+                    <div className="indicadores-kpi-icone">
+                      <Banknote size={16} strokeWidth={2} />
+                    </div>
+                  </div>
+                  <div className="indicadores-kpi-valor-linha">
+                    <span className="indicadores-kpi-valor indicadores-kpi-valor-destaque">{formatMillions(receitaGeral)}</span>
+                    <span className="indicadores-kpi-unidade">BRL</span>
+                  </div>
+                </div>
+                <div className="indicadores-kpi-rodape">Projeção de receita de hospedagem no período</div>
+              </article>
+            </section>
+
+            <section aria-label="RevPAR por Tipo de Estabelecimento" className="indicadores-revpar-card">
+              <div className="indicadores-revpar-header">
+                <div className="indicadores-revpar-titulo-grupo">
+                  <div className="indicadores-revpar-titulo-linha">
+                    <h2 className="indicadores-revpar-titulo">RevPAR por Tipo de Estabelecimento</h2>
+                    <span className="indicadores-tag-amostra">
+                      {metodo === 'PONDERADA' ? 'Média ponderada' : 'Média aritmética'}
+                    </span>
+                  </div>
+                  <p className="indicadores-revpar-subtitulo">
+                    Ocupação, diária média, rendimento por UH disponível e receita estimada de cada segmento.
+                  </p>
+                </div>
+
+                <div className="indicadores-revpar-formula">
+                  <Info size={14} className="indicadores-revpar-formula-icone" />
+                  <span>Fórmula: Diária média × Taxa de Ocupação</span>
+                </div>
+              </div>
+
+              <div className="indicadores-tabela-wrapper">
+                <table className="indicadores-tabela">
+                  <thead>
+                    <tr>
+                      <th scope="col">TIPO / CATEGORIA</th>
+                      <th scope="col" className="col-num">TAXA DE OCUPAÇÃO</th>
+                      <th scope="col" className="col-num">DIÁRIA MÉDIA</th>
+                      <th scope="col" className="col-num">REVPAR CALCULADO</th>
+                      <th scope="col" className="col-num">RECEITA ESTIMADA</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {CATEGORIAS.map((categoria) => {
+                      const global = categoria.id === 'GERAL';
+                      return (
+                        <tr key={categoria.id} className={global ? 'linha-destaque' : undefined}>
+                          <td>
+                            <div className="indicadores-celula-categoria">
+                              <span
+                                className={`indicadores-ponto ${global ? 'indicadores-ponto-geral' : ''}`}
+                                style={{ backgroundColor: categoria.cor }}
+                                aria-hidden="true"
+                              />
+                              <span>{categoria.label}</span>
+                            </div>
+                          </td>
+                          <td className="col-num">{formatPercent(valor('TAXA_OCUPACAO_POR_TIPO', categoria.id))}</td>
+                          <td className="col-num">{formatCurrency(diaria(categoria.id))}</td>
+                          <td className="col-num indicadores-revpar-valor">
+                            {formatCurrency(valor(`REVPAR_${metodo}`, categoria.id))}
+                          </td>
+                          <td className="col-num">{formatCurrency(valor(`RECEITA_ESTIMADA_${metodo}`, categoria.id))}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="indicadores-revpar-rodape">
+                <span>
+                  * RevPAR = Revenue Per Available Room. Diárias médias dos parâmetros de cálculo
+                  {atual.diariasMediasUsadas.some((item) => item.origem === 'PERIODO') ? ' (com valores próprios do período)' : ''}.
+                </span>
+                <span>Segmento sem respondentes aparece como “—”.</span>
+              </div>
+            </section>
+
+            <section aria-label="Síntese Analítica" className="indicadores-sintese-card">
+              <div className="indicadores-sintese-topo">
+                <div className="indicadores-sintese-kicker">
+                  <TrendingUp size={14} strokeWidth={2.3} />
+                  <span>SÍNTESE ANALÍTICA</span>
+                </div>
+                <h2 className="indicadores-sintese-titulo">Desempenho do Período · {atual.periodo.nome}</h2>
+                <p className="indicadores-sintese-texto">
+                  A taxa média de ocupação ponderada foi de <strong>{formatPercent(ocupacaoGeral)}</strong>, com{' '}
+                  <strong>{formatInteger(turistasTotal)}</strong> turistas estimados no período.
+                </p>
+              </div>
+
+              <div className="indicadores-sintese-grade">
+                <div className="indicadores-sintese-box">
+                  <h3 className="indicadores-sintese-subtitulo">Composição do fluxo</h3>
+                  {fluxo.map((item) => (
+                    <div key={item.label} className="indicadores-sintese-linha">
+                      <span className="indicadores-sintese-chave">{item.label}:</span>
+                      <span className="indicadores-sintese-valor">{formatInteger(item.valor)} turistas</span>
+                    </div>
+                  ))}
+                  <div className="indicadores-sintese-linha">
+                    <span className="indicadores-sintese-chave">Day use por dia:</span>
+                    <span className="indicadores-sintese-valor">{formatInteger(valor('TURISTAS_DAY_USE_POR_DIA'))} turistas/dia</span>
+                  </div>
+                </div>
+
+                <div className="indicadores-sintese-box">
+                  <h3 className="indicadores-sintese-subtitulo">Cobertura da amostra</h3>
+                  <div className="indicadores-sintese-linha">
+                    <span className="indicadores-sintese-chave">Estabelecimentos respondentes:</span>
+                    <span className="indicadores-sintese-valor-positivo">
+                      {formatInteger(respondentes)} ({formatPercent(valor('COBERTURA_ESTABELECIMENTOS'))})
+                    </span>
+                  </div>
+                  <div className="indicadores-sintese-linha">
+                    <span className="indicadores-sintese-chave">Cobertura de leitos:</span>
+                    <span className="indicadores-sintese-valor">{formatPercent(valor('COBERTURA_LEITOS'))}</span>
+                  </div>
+                  <div className="indicadores-sintese-linha">
+                    <span className="indicadores-sintese-chave">Cobertura de leitos reais:</span>
+                    <span className="indicadores-sintese-valor">{formatPercent(valor('COBERTURA_LEITOS_REAIS'))}</span>
+                  </div>
+                </div>
+
+                <div className="indicadores-sintese-box">
+                  <h3 className="indicadores-sintese-subtitulo">Estabelecimentos por faixa de ocupação</h3>
+                  {FAIXAS.map((faixa) => (
+                    <div key={faixa.id} className="indicadores-sintese-linha">
+                      <span className="indicadores-sintese-chave">{faixa.label}:</span>
+                      <span className="indicadores-sintese-valor">
+                        {formatInteger(valor('ESTABELECIMENTOS_POR_FAIXA', faixa.id))} (
+                        {formatPercent(valor('ESTABELECIMENTOS_POR_FAIXA_PERCENTUAL', faixa.id))})
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </section>
+          </>
+        )}
+
+        <section aria-label="Exportar por período" className="indicadores-sintese-card">
           <div className="indicadores-sintese-topo">
             <div className="indicadores-sintese-kicker">
-              <TrendingUp size={14} strokeWidth={2.3} />
-              <span>SÍNTESE ANALÍTICA</span>
+              <Download size={14} strokeWidth={2.3} />
+              <span>EXPORTAÇÃO POR PERÍODO</span>
             </div>
-            <h2 className="indicadores-sintese-titulo">
-              Desempenho da Temporada
-            </h2>
             <p className="indicadores-sintese-texto">
-              A taxa média de ocupação de{' '}
-              <strong>{dataset.summary.occupancyHighlight}</strong>
+              Escolha os períodos (calculados ou importados do histórico) para baixar os indicadores em um único CSV.
             </p>
           </div>
-
-          <div className="indicadores-sintese-box">
-            <div className="indicadores-sintese-linha">
-              <span className="indicadores-sintese-chave">
-                Pico de Ocupação:
-              </span>
-              <span className="indicadores-sintese-valor">
-                {dataset.summary.peakOccupancy}
-              </span>
+          {periodosExportacao.length === 0 ? (
+            <p className="indicadores-sintese-texto">Nenhum período com indicadores ainda.</p>
+          ) : (
+            <div className="indicadores-exportacao-lista">
+              {periodosExportacao.map((item) => (
+                <label key={item.id} className="indicadores-exportacao-item">
+                  <input
+                    type="checkbox"
+                    checked={selecionadosExportacao.includes(item.id)}
+                    onChange={() => alternarPeriodoExportacao(item.id)}
+                  />
+                  <span>
+                    {item.nome} <small>({[item.calculado && 'calculado', item.importado && 'importado'].filter(Boolean).join(' e ')})</small>
+                  </span>
+                </label>
+              ))}
             </div>
-
-            <div className="indicadores-sintese-linha">
-              <span className="indicadores-sintese-chave">
-                Tempo Médio de Estadia:
-              </span>
-              <span className="indicadores-sintese-valor">
-                {dataset.summary.avgStayDuration}
-              </span>
-            </div>
-
-            <div className="indicadores-sintese-linha">
-              <span className="indicadores-sintese-chave">
-                Taxa de Resposta Hoteleira:
-              </span>
-              <span className="indicadores-sintese-valor-positivo">
-                {dataset.summary.hotelResponseRate}
-              </span>
-            </div>
+          )}
+          <div>
+            <button
+              type="button"
+              className="indicadores-btn-exportar"
+              disabled={!selecionadosExportacao.length || exportando}
+              onClick={() =>
+                void exportar(`/api/indicadores/exportar.csv?periodoIds=${selecionadosExportacao.join(',')}`, 'indicadores-periodos.csv')
+              }
+            >
+              <Download size={14} strokeWidth={2.2} />
+              <span>Exportar períodos selecionados (.csv)</span>
+            </button>
           </div>
         </section>
       </div>
 
-      {toastMessage && (
-        <div role="status" aria-live="polite" className="indicadores-toast">
-          <CheckCircle2 size={16} className="indicadores-toast-icone" />
-          <span>{toastMessage}</span>
+      {toast && (
+        <div role="status" aria-live="polite" className={`indicadores-toast${toast.erro ? ' indicadores-toast-erro' : ''}`}>
+          {toast.erro ? <AlertTriangle size={16} className="indicadores-toast-icone" /> : <CheckCircle2 size={16} className="indicadores-toast-icone" />}
+          <span>{toast.texto}</span>
         </div>
       )}
     </div>
