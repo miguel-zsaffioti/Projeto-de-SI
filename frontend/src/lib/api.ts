@@ -1,6 +1,6 @@
 import { encerrarSessao, lerSessao } from './sessao'
 
-const API_URL = (import.meta.env.VITE_API_URL ?? 'http://localhost:3001').replace(/\/$/, '')
+export const API_URL = (import.meta.env.VITE_API_URL ?? 'http://localhost:3001').replace(/\/$/, '')
 
 export type CampoInvalido = {
   campo: string
@@ -75,4 +75,33 @@ export async function apiAdmin<T>(caminho: string, opcoes: RequestInit = {}): Pr
     }
     throw erro
   }
+}
+
+// Download de arquivo das rotas do administrador (ex.: exportações .csv), com o token da sessão.
+export async function baixarArquivoAdmin(caminho: string): Promise<Blob> {
+  const token = lerSessao()?.token
+  let resposta: Response
+  try {
+    resposta = await fetch(`${API_URL}${caminho}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+  } catch {
+    throw new ErroApi('Não foi possível conectar ao sistema. Tente novamente.', 'REDE')
+  }
+
+  if (!resposta.ok) {
+    let corpo: ErroResposta = {}
+    try {
+      corpo = (await resposta.json()) as ErroResposta
+    } catch {
+      // corpo vazio ou não JSON
+    }
+    if (corpo.codigo === 'NAO_AUTENTICADO') {
+      encerrarSessao()
+      window.location.assign('/login')
+    }
+    throw new ErroApi(corpo.campos?.[0]?.mensagem ?? corpo.erro ?? 'Não foi possível baixar o arquivo.', corpo.codigo, corpo.campos)
+  }
+
+  return resposta.blob()
 }

@@ -9,6 +9,7 @@ import Indicadores from './pages/Indicadores'
 import Pesquisa from './pages/Pesquisa'
 import Parametros from './pages/Parametros'
 import RespostaPesquisa from './pages/RespostaPesquisa'
+import Importacao from './pages/Importacao'
 
 function RotaPrivada({ children }: { children: ReactNode }) {
   if (!lerSessao()) return <Navigate to="/login" replace />
@@ -67,6 +68,16 @@ export default function App() {
           <RotaPrivada>
             <Painel>
               <Parametros />
+            </Painel>
+          </RotaPrivada>
+        }
+      />
+      <Route
+        path="/importacao-historico"
+        element={
+          <RotaPrivada>
+            <Painel>
+              <Importacao />
             </Painel>
           </RotaPrivada>
         }

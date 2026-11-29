@@ -10,6 +10,7 @@ const ITENS = [
   { rotulo: 'Indicadores', href: '/indicadores', linhas: ['Indicadores'] },
   { rotulo: 'Nova Pesquisa', href: '/nova-pesquisa', linhas: ['Nova', 'Pesquisa'] },
   { rotulo: 'Parâmetros e Fórmulas', href: '/parametros-e-formulas', linhas: ['Parâmetros e', 'Fórmulas'] },
+  { rotulo: 'Importação do Histórico', href: '/importacao-historico', linhas: ['Importação do', 'Histórico'] },
 ]
 
 type PainelProps = {
@@ -75,7 +76,7 @@ export default function Painel({ children }: PainelProps) {
         <div className="painel-usuario" ref={menuRef}>
           <span className="painel-usuario-texto">
             <strong>{primeiroNome}</strong>
-            <span>Coordenação</span>
+            <span>{administrador?.email ?? 'Administrador'}</span>
           </span>
           <button
             type="button"
