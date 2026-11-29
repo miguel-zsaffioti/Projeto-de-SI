@@ -75,7 +75,7 @@ export default function Painel({ children }: PainelProps) {
         <div className="painel-usuario" ref={menuRef}>
           <span className="painel-usuario-texto">
             <strong>{primeiroNome}</strong>
-            <span>Coordenação</span>
+            <span>{administrador?.email ?? 'Administrador'}</span>
           </span>
           <button
             type="button"

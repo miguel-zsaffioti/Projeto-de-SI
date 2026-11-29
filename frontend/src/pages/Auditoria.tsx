@@ -1,22 +1,28 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { apiAdmin, ErroApi } from '../lib/api'
 import {
-  descreverAlteracao,
+  apresentarHistorico,
+  camposVisiveis,
+  deApi,
   formatarValor,
-  historicoInicial,
+  houveMudanca,
+  montarCorrecoes,
   ocupacaoResumo,
-  respostasIniciais,
   rotuloPesquisa,
   validarCampo,
   type CampoAuditoria,
-  type RegistroHistorico,
+  type HistoricoApi,
+  type RespostaApi,
+  type RespostaListaApi,
   type RespostaAuditoria,
-  type TipoPesquisaTela,
-} from '../dados/auditoria'
-import { lerSessao } from '../lib/sessao'
+} from '../lib/auditoria'
+import { formatarDataHora } from '../lib/formatos'
+import type { TipoPesquisa } from '../lib/pesquisas'
 import './Auditoria.css'
 
-type FiltroPesquisa = 'TODAS' | TipoPesquisaTela
+type FiltroPesquisa = 'TODAS' | TipoPesquisa
 type FiltroStatus = 'TODOS' | 'COMPLETA' | 'EXCLUIDO'
+type Historico = ReturnType<typeof apresentarHistorico>
 
 const BOLETINS = [
   { valor: 'NAO_QUERO', rotulo: 'Não quero receber' },
@@ -25,78 +31,88 @@ const BOLETINS = [
   { valor: 'OUTRO', rotulo: 'Outro' },
 ]
 
-function clonar(respostas: RespostaAuditoria[]) {
-  return respostas.map((resposta) => ({ ...resposta, campos: resposta.campos.map((campo) => ({ ...campo })) }))
+const LIMITE = 200
+
+function clonar(resposta: RespostaAuditoria): RespostaAuditoria {
+  return { ...resposta, campos: resposta.campos.map((campo) => ({ ...campo })) }
 }
 
-function visiveis(lista: RespostaAuditoria[], pesquisa: FiltroPesquisa, status: FiltroStatus) {
-  return lista.filter((resposta) => {
-    if (pesquisa !== 'TODAS' && resposta.pesquisa !== pesquisa) return false
-    const temExcluido = resposta.campos.some((campo) => campo.excluido)
-    if (status === 'COMPLETA' && temExcluido) return false
-    if (status === 'EXCLUIDO' && !temExcluido) return false
-    return true
-  })
-}
-
-function houveMudanca(antes: RespostaAuditoria, depois: RespostaAuditoria) {
-  return antes.campos.some((campo, indice) => {
-    const atual = depois.campos[indice]
-    return campo.valor !== atual.valor || campo.excluido !== atual.excluido
-  })
-}
-
-function formatarAgora() {
-  const agora = new Date()
-  const dia = agora.toLocaleDateString('pt-BR')
-  const hora = agora.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
-  return `${dia} às ${hora}`
+function mensagemDeErro(falha: unknown, padrao: string) {
+  return falha instanceof Error ? falha.message : padrao
 }
 
 export default function Auditoria() {
-  const administrador = lerSessao()?.administrador
-  const [salvas, setSalvas] = useState(() => clonar(respostasIniciais))
-  const [rascunhos, setRascunhos] = useState(() => clonar(respostasIniciais))
-  const [selecionadaId, setSelecionadaId] = useState(respostasIniciais[0].id)
-  const [historico, setHistorico] = useState<RegistroHistorico[]>(historicoInicial)
+  const [salvas, setSalvas] = useState<RespostaAuditoria[]>([])
+  const [totalRespostas, setTotalRespostas] = useState(0)
+  const [rascunho, setRascunho] = useState<RespostaAuditoria | null>(null)
+  const [selecionadaId, setSelecionadaId] = useState('')
+  const [historico, setHistorico] = useState<Historico[]>([])
+  const [totalHistorico, setTotalHistorico] = useState(0)
   const [pesquisaPendente, setPesquisaPendente] = useState<FiltroPesquisa>('TODAS')
   const [statusPendente, setStatusPendente] = useState<FiltroStatus>('TODOS')
-  const [pesquisaFiltro, setPesquisaFiltro] = useState<FiltroPesquisa>('TODAS')
-  const [statusFiltro, setStatusFiltro] = useState<FiltroStatus>('TODOS')
+  const [filtro, setFiltro] = useState<{ pesquisa: FiltroPesquisa; status: FiltroStatus }>({ pesquisa: 'TODAS', status: 'TODOS' })
   const [editandoId, setEditandoId] = useState<string | null>(null)
   const [erros, setErros] = useState<Record<string, string>>({})
-  const [mensagem, setMensagem] = useState<string | null>(null)
+  const [mensagem, setMensagem] = useState<{ texto: string; erro: boolean } | null>(null)
+  const [carregando, setCarregando] = useState(true)
+  const [erroCarga, setErroCarga] = useState<string | null>(null)
+  const [salvando, setSalvando] = useState(false)
 
-  const lista = useMemo(() => visiveis(salvas, pesquisaFiltro, statusFiltro), [salvas, pesquisaFiltro, statusFiltro])
   const salva = salvas.find((resposta) => resposta.id === selecionadaId) ?? null
-  const rascunho = rascunhos.find((resposta) => resposta.id === selecionadaId) ?? null
   const sujo = salva && rascunho ? houveMudanca(salva, rascunho) : false
 
+  const carregarHistorico = useCallback(async () => {
+    const dados = await apiAdmin<{ total: number; historico: HistoricoApi[] }>(`/api/respostas/historico?limite=${LIMITE}`)
+    setHistorico(dados.historico.map(apresentarHistorico))
+    setTotalHistorico(dados.total)
+  }, [])
+
+  const carregarRespostas = useCallback(async (atual: { pesquisa: FiltroPesquisa; status: FiltroStatus }, manterId?: string) => {
+    const parametros = new URLSearchParams({ limite: String(LIMITE), tipo: atual.pesquisa, status: atual.status })
+    const dados = await apiAdmin<{ total: number; respostas: RespostaListaApi[] }>(`/api/respostas?${parametros}`)
+    const lista = dados.respostas.map((resposta) => deApi(resposta, resposta.pesquisa))
+    setSalvas(lista)
+    setTotalRespostas(dados.total)
+    const proxima = lista.find((resposta) => resposta.id === manterId) ?? lista[0] ?? null
+    setSelecionadaId(proxima?.id ?? '')
+    setRascunho(proxima ? clonar(proxima) : null)
+  }, [])
+
+  useEffect(() => {
+    Promise.all([carregarRespostas({ pesquisa: 'TODAS', status: 'TODOS' }), carregarHistorico()])
+      .catch((falha: unknown) => setErroCarga(mensagemDeErro(falha, 'Não foi possível carregar as respostas.')))
+      .finally(() => setCarregando(false))
+  }, [carregarRespostas, carregarHistorico])
+
   function selecionar(id: string) {
+    const resposta = salvas.find((item) => item.id === id) ?? null
     setSelecionadaId(id)
+    setRascunho(resposta ? clonar(resposta) : null)
     setEditandoId(null)
     setErros({})
     setMensagem(null)
   }
 
-  function aplicarFiltros() {
-    const proximas = visiveis(salvas, pesquisaPendente, statusPendente)
-    setPesquisaFiltro(pesquisaPendente)
-    setStatusFiltro(statusPendente)
-    if (!proximas.some((resposta) => resposta.id === selecionadaId)) {
-      selecionar(proximas[0]?.id ?? '')
+  async function aplicarFiltros() {
+    const proximo = { pesquisa: pesquisaPendente, status: statusPendente }
+    setFiltro(proximo)
+    setCarregando(true)
+    setErroCarga(null)
+    setEditandoId(null)
+    setErros({})
+    setMensagem(null)
+    try {
+      await carregarRespostas(proximo, selecionadaId)
+    } catch (falha) {
+      setErroCarga(mensagemDeErro(falha, 'Não foi possível carregar as respostas.'))
+    } finally {
+      setCarregando(false)
     }
   }
 
   function atualizarCampo(campoId: string, parcial: Partial<CampoAuditoria>) {
-    setRascunhos((atual) =>
-      atual.map((resposta) => {
-        if (resposta.id !== selecionadaId) return resposta
-        return {
-          ...resposta,
-          campos: resposta.campos.map((campo) => (campo.id === campoId ? { ...campo, ...parcial } : campo)),
-        }
-      }),
+    setRascunho((atual) =>
+      atual ? { ...atual, campos: atual.campos.map((campo) => (campo.id === campoId ? { ...campo, ...parcial } : campo)) } : atual,
     )
     setErros((atual) => {
       const proximo = { ...atual }
@@ -106,46 +122,65 @@ export default function Auditoria() {
     setMensagem(null)
   }
 
+  function restaurar(campo: CampoAuditoria) {
+    const original = salva?.campos.find((item) => item.id === campo.id)
+    atualizarCampo(campo.id, { excluido: false, valor: original && !original.excluido ? original.valor : '' })
+    if (!original || original.excluido) setEditandoId(campo.id)
+  }
+
   function cancelar() {
     if (!salva) return
-    setRascunhos((atual) => atual.map((resposta) => (resposta.id === salva.id ? clonar([salva])[0] : resposta)))
+    setRascunho(clonar(salva))
     setEditandoId(null)
     setErros({})
     setMensagem(null)
   }
 
-  function salvar() {
+  // UC08: cada campo alterado vira uma correção; o backend grava o histórico e recalcula os indicadores.
+  async function salvar() {
     if (!salva || !rascunho) return
     const encontrados: Record<string, string> = {}
-    rascunho.campos.forEach((campo) => {
-      const erro = validarCampo(campo)
+    camposVisiveis(rascunho).forEach((campo) => {
+      const erro = validarCampo(campo, rascunho)
       if (erro) encontrados[campo.id] = erro
     })
     setErros(encontrados)
     if (Object.keys(encontrados).length > 0 || !sujo) return
 
-    const entradas = rascunho.campos.flatMap((campo, indice) => {
-      const mudanca = descreverAlteracao(salva.campos[indice], campo)
-      if (!mudanca) return []
-      const registro: RegistroHistorico = {
-        id: `h-${campo.id}-${Date.now()}`,
-        quando: formatarAgora(),
-        usuario: administrador?.nome ?? 'Administrador',
-        papel: 'Coordenação',
-        respostaId: rascunho.id,
-        estabelecimento: rascunho.estabelecimento,
-        campo: campo.rotulo,
-        ...mudanca,
+    setSalvando(true)
+    setMensagem(null)
+    const avisos: string[] = []
+    let falhou: string | null = null
+    for (const correcao of montarCorrecoes(salva, rascunho)) {
+      try {
+        const resultado = await apiAdmin<{ aviso: string | null }>(`/api/respostas/${salva.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(correcao),
+        })
+        if (resultado.aviso) avisos.push(resultado.aviso)
+      } catch (falha) {
+        falhou = falha instanceof ErroApi ? falha.message : 'Não foi possível salvar a correção.'
+        break
       }
-      return [registro]
-    })
+    }
 
-    const confirmada = clonar([rascunho])[0]
-    setSalvas((atual) => atual.map((resposta) => (resposta.id === confirmada.id ? confirmada : resposta)))
-    setRascunhos((atual) => atual.map((resposta) => (resposta.id === confirmada.id ? clonar([confirmada])[0] : resposta)))
-    setHistorico((atual) => [...entradas.reverse(), ...atual])
+    try {
+      const respostaAtual = deApi(await apiAdmin<RespostaApi>(`/api/respostas/${salva.id}`), salva.pesquisa)
+      setSalvas((atual) => atual.map((resposta) => (resposta.id === respostaAtual.id ? respostaAtual : resposta)))
+      setRascunho(falhou ? rascunho : clonar(respostaAtual))
+      await carregarHistorico()
+    } catch {
+      // mantém a tela como está; a mensagem abaixo avisa o que aconteceu
+    }
+
+    setSalvando(false)
     setEditandoId(null)
-    setMensagem('Alterações salvas. O histórico registrou quem alterou, quando e o valor anterior.')
+    if (falhou) {
+      setMensagem({ texto: falhou, erro: true })
+    } else {
+      const base = 'Alterações salvas. O histórico registrou quem alterou, quando e o valor anterior.'
+      setMensagem({ texto: avisos.length ? `${base} ${avisos.join(' ')}` : base, erro: Boolean(avisos.length) })
+    }
   }
 
   return (
@@ -156,7 +191,7 @@ export default function Auditoria() {
           className="auditoria-filtros"
           onSubmit={(evento) => {
             evento.preventDefault()
-            aplicarFiltros()
+            void aplicarFiltros()
           }}
         >
           <select
@@ -184,12 +219,18 @@ export default function Auditoria() {
         </form>
       </div>
 
+      {erroCarga && (
+        <p className="auditoria-erro" role="alert">
+          {erroCarga}
+        </p>
+      )}
+
       <div className="auditoria-grade">
         <article className="cartao">
           <header className="cartao-topo">
             <h2>Respostas recebidas</h2>
             <span>
-              {lista.length} {lista.length === 1 ? 'registro listado' : 'registros listados'}
+              {totalRespostas} {totalRespostas === 1 ? 'registro listado' : 'registros listados'}
             </span>
           </header>
           <div className="tabela-rolagem">
@@ -204,14 +245,22 @@ export default function Auditoria() {
                 </tr>
               </thead>
               <tbody>
-                {lista.length === 0 ? (
+                {carregando ? (
                   <tr>
                     <td colSpan={5} className="tabela-vazia">
-                      Nenhuma resposta com esses filtros.
+                      Carregando...
+                    </td>
+                  </tr>
+                ) : salvas.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="tabela-vazia">
+                      {filtro.pesquisa === 'TODAS' && filtro.status === 'TODOS'
+                        ? 'Nenhuma resposta recebida ainda.'
+                        : 'Nenhuma resposta com esses filtros.'}
                     </td>
                   </tr>
                 ) : (
-                  lista.map((resposta) => {
+                  salvas.map((resposta) => {
                     const ativa = resposta.id === selecionadaId
                     return (
                       <tr key={resposta.id} className={ativa ? 'linha-ativa' : undefined} onClick={() => selecionar(resposta.id)}>
@@ -250,7 +299,7 @@ export default function Auditoria() {
               </header>
               <p className="editor-ajuda">Edite ou exclua campos específicos sem invalidar a resposta inteira.</p>
               <div className="editor-campos">
-                {rascunho.campos.map((campo) => (
+                {camposVisiveis(rascunho).map((campo) => (
                   <CampoLinha
                     key={campo.id}
                     campo={campo}
@@ -262,23 +311,27 @@ export default function Auditoria() {
                       atualizarCampo(campo.id, { excluido: true })
                       setEditandoId(null)
                     }}
-                    onRestaurar={() => atualizarCampo(campo.id, { excluido: false })}
+                    onRestaurar={() => restaurar(campo)}
                     onConcluir={() => setEditandoId(null)}
                   />
                 ))}
               </div>
-              {mensagem && <p className="editor-mensagem">{mensagem}</p>}
+              {mensagem && (
+                <p className={mensagem.erro ? 'editor-mensagem erro' : 'editor-mensagem'} role={mensagem.erro ? 'alert' : 'status'}>
+                  {mensagem.texto}
+                </p>
+              )}
               <div className="editor-acoes">
-                <button type="button" className="botao-cancelar" onClick={cancelar}>
+                <button type="button" className="botao-cancelar" onClick={cancelar} disabled={salvando || !sujo}>
                   Cancelar
                 </button>
-                <button type="button" className="botao-salvar" onClick={salvar}>
-                  Salvar Alterações
+                <button type="button" className="botao-salvar" onClick={() => void salvar()} disabled={salvando || !sujo}>
+                  {salvando ? 'Salvando...' : 'Salvar Alterações'}
                 </button>
               </div>
             </>
           ) : (
-            <p className="editor-vazio">Selecione uma resposta para corrigir um campo.</p>
+            <p className="editor-vazio">{carregando ? 'Carregando...' : 'Selecione uma resposta para corrigir um campo.'}</p>
           )}
         </article>
       </div>
@@ -293,7 +346,7 @@ export default function Auditoria() {
             </div>
           </div>
           <span>
-            {historico.length} {historico.length === 1 ? 'registro recente' : 'registros recentes'}
+            {totalHistorico} {totalHistorico === 1 ? 'alteração registrada' : 'alterações registradas'}
           </span>
         </header>
         <div className="tabela-rolagem">
@@ -310,9 +363,16 @@ export default function Auditoria() {
               </tr>
             </thead>
             <tbody>
+              {historico.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="tabela-vazia">
+                    Nenhuma alteração registrada.
+                  </td>
+                </tr>
+              )}
               {historico.map((registro) => (
                 <tr key={registro.id}>
-                  <td>{registro.quando}</td>
+                  <td>{formatarDataHora(registro.alteradoEm)}</td>
                   <td>
                     <strong>{registro.usuario}</strong>
                     <small>{registro.papel}</small>
@@ -378,9 +438,11 @@ function CampoLinha({ campo, editando, erro, onEditar, onMudar, onExcluir, onRes
                 Editar
               </button>
             )}
-            <button type="button" className="campo-excluir" onClick={onExcluir}>
-              Excluir campo
-            </button>
+            {campo.tipo === 'percentual' && (
+              <button type="button" className="campo-excluir" onClick={onExcluir}>
+                Excluir campo
+              </button>
+            )}
           </>
         )}
       </div>
@@ -401,7 +463,7 @@ function EditorCampo({
     return (
       <select
         aria-label={campo.rotulo}
-        value={campo.valor ?? 'EMAIL'}
+        value={campo.valor ?? 'NAO_QUERO'}
         autoFocus
         onChange={(evento) => onMudar(evento.target.value)}
         onBlur={onConcluir}
@@ -419,7 +481,8 @@ function EditorCampo({
     <input
       aria-label={campo.rotulo}
       className={campo.tipo === 'email' ? 'email' : undefined}
-      inputMode={campo.tipo === 'percentual' ? 'decimal' : 'email'}
+      inputMode={campo.tipo === 'percentual' ? 'decimal' : campo.tipo === 'email' ? 'email' : 'text'}
+      maxLength={campo.tipo === 'boletimOutro' ? 200 : undefined}
       value={campo.valor ?? ''}
       autoFocus
       onChange={(evento) => onMudar(evento.target.value)}
