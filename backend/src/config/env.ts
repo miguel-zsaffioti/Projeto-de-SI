@@ -16,7 +16,6 @@ export const env = {
   // Segredo dos links únicos dos convites. Sem LINK_TOKEN_SECRET, usa o JWT_SECRET.
   linkTokenSecret: process.env.LINK_TOKEN_SECRET || obrigatoria('JWT_SECRET'),
   baseUrl: (process.env.BASE_URL ?? 'http://localhost:5173').replace(/\/+$/, ''),
-  baseUrl: process.env.BASE_URL ?? 'http://localhost:5173',
   smtp: {
     host: process.env.SMTP_HOST,
     port: Number(process.env.SMTP_PORT ?? 587),

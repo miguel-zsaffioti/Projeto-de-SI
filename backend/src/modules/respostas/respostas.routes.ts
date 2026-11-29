@@ -3,14 +3,35 @@ import { ErroHttp } from '../../errors/ErroHttp'
 import { autenticarAdmin } from '../../middlewares/autenticarAdmin'
 import { lerId } from '../../utils/lerId'
 import { rotaAsync } from '../../utils/rotaAsync'
-import { correcaoSchema } from './respostas.schemas'
-import { consultarResposta, corrigirCampo, listarHistorico } from './respostas.service'
+import { correcaoSchema, filtroHistoricoSchema, filtroRespostasSchema } from './respostas.schemas'
+import {
+  consultarResposta,
+  corrigirCampo,
+  listarHistorico,
+  listarHistoricoGeral,
+  listarRespostas,
+} from './respostas.service'
 
 export const respostasRouter = Router()
 
 const respostaNaoEncontrada = new ErroHttp(404, 'Resposta não encontrada', 'RESPOSTA_NAO_ENCONTRADA')
 
 respostasRouter.use(autenticarAdmin)
+
+respostasRouter.get(
+  '/',
+  rotaAsync(async (req, res) => {
+    res.json(await listarRespostas(filtroRespostasSchema.parse(req.query)))
+  }),
+)
+
+// Antes de /:respostaId, para "historico" não ser lido como id.
+respostasRouter.get(
+  '/historico',
+  rotaAsync(async (req, res) => {
+    res.json(await listarHistoricoGeral(filtroHistoricoSchema.parse(req.query)))
+  }),
+)
 
 respostasRouter.get(
   '/:respostaId',

@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client'
 import { ErroHttp, CampoInvalido } from '../../errors/ErroHttp'
 import { prisma } from '../../lib/prisma'
 import { calcularHashToken } from '../../lib/token'
+import { pesquisaAceitaRespostas } from '../../lib/situacaoPesquisa'
 import { DadosResposta } from './formulario.schemas'
 import { Alteracao, CAMPOS, registrarHistorico, textoOuNulo } from '../respostas/historico'
 
@@ -35,9 +36,7 @@ async function buscarConvite(token: string): Promise<ConviteComDetalhes> {
 }
 
 function garantirPesquisaAberta(convite: ConviteComDetalhes) {
-  const { status, prazoResposta } = convite.pesquisa
-
-  if (status !== 'ABERTA' || prazoResposta < new Date()) {
+  if (!pesquisaAceitaRespostas(convite.pesquisa)) {
     throw new ErroHttp(
       410,
       'O prazo desta pesquisa terminou. Para corrigir sua resposta, entre em contato com o OTO.',
@@ -55,6 +54,7 @@ function apresentarResposta(resposta: RespostaComOcupacoes) {
     enviadaEm: resposta.enviadaEm,
     atualizadaEm: resposta.atualizadaEm,
     preferenciaBoletim: resposta.preferenciaBoletim,
+    preferenciaBoletimOutro: resposta.preferenciaBoletimOutro,
     emailConfirmacao: resposta.emailConfirmacao,
     ocupacoes: resposta.ocupacoes.map((ocupacao) => ({
       periodoId: ocupacao.periodoId.toString(),
@@ -67,6 +67,8 @@ function apresentarFormulario(convite: ConviteComDetalhes) {
   return {
     estabelecimento: { nomeFantasia: convite.estabelecimento.nomeFantasia },
     pesquisa: {
+      codigo: convite.pesquisa.codigo,
+      titulo: convite.pesquisa.titulo,
       tipo: convite.pesquisa.tipo,
       prazoResposta: convite.pesquisa.prazoResposta,
     },
@@ -114,6 +116,7 @@ async function registrarNovaResposta(tx: Transacao, convite: ConviteComDetalhes,
       estabelecimentoId: convite.estabelecimentoId,
       conviteId: convite.id,
       preferenciaBoletim: dados.preferenciaBoletim,
+      preferenciaBoletimOutro: dados.preferenciaBoletimOutro,
       emailConfirmacao: dados.emailConfirmacao,
       ocupacoes: {
         createMany: {
@@ -141,6 +144,14 @@ function compararCamposDaResposta(anterior: RespostaComOcupacoes, dados: DadosRe
       campoAlterado: CAMPOS.preferenciaBoletim,
       valorAnterior: anterior.preferenciaBoletim,
       valorNovo: dados.preferenciaBoletim,
+    })
+  }
+
+  if (anterior.preferenciaBoletimOutro !== dados.preferenciaBoletimOutro) {
+    alteracoes.push({
+      campoAlterado: CAMPOS.preferenciaBoletimOutro,
+      valorAnterior: anterior.preferenciaBoletimOutro,
+      valorNovo: dados.preferenciaBoletimOutro,
     })
   }
 
@@ -192,6 +203,7 @@ async function retificarResposta(tx: Transacao, convite: ConviteComDetalhes, dad
     where: { id: anterior.id },
     data: {
       preferenciaBoletim: dados.preferenciaBoletim,
+      preferenciaBoletimOutro: dados.preferenciaBoletimOutro,
       emailConfirmacao: dados.emailConfirmacao,
       atualizadaEm: new Date(),
     },

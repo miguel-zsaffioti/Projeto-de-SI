@@ -12,6 +12,8 @@ export type EstabelecimentoExemplo = {
   totalUh: number
   leitosMinPorUh: number
   leitosMaxPorUh: number
+  // Leitos reais (coluna LEITOS da aba MH).
+  totalLeitos: number
   contatos: ContatoExemplo[]
 }
 
@@ -31,6 +33,7 @@ export const estabelecimentosExemplo: EstabelecimentoExemplo[] = [
     totalUh: 420,
     leitosMinPorUh: 2,
     leitosMaxPorUh: 6,
+    totalLeitos: 2016,
     contatos: contatos('aguasquentes', '5517999000001'),
   },
   {
@@ -40,6 +43,7 @@ export const estabelecimentosExemplo: EstabelecimentoExemplo[] = [
     totalUh: 310,
     leitosMinPorUh: 2,
     leitosMaxPorUh: 5,
+    totalLeitos: 1240,
     contatos: contatos('valedastermas', '5517999000002'),
   },
   {
@@ -49,6 +53,7 @@ export const estabelecimentosExemplo: EstabelecimentoExemplo[] = [
     totalUh: 560,
     leitosMinPorUh: 2,
     leitosMaxPorUh: 6,
+    totalLeitos: 2688,
     contatos: contatos('olimpiapark', '5517999000003'),
   },
   {
@@ -58,6 +63,7 @@ export const estabelecimentosExemplo: EstabelecimentoExemplo[] = [
     totalUh: 85,
     leitosMinPorUh: 1,
     leitosMaxPorUh: 4,
+    totalLeitos: 272,
     contatos: contatos('centralolimpia', '5517999000004'),
   },
   {
@@ -67,6 +73,7 @@ export const estabelecimentosExemplo: EstabelecimentoExemplo[] = [
     totalUh: 120,
     leitosMinPorUh: 2,
     leitosMaxPorUh: 4,
+    totalLeitos: 384,
     contatos: contatos('jardimdaspalmeiras', '5517999000005'),
   },
   {
@@ -76,6 +83,7 @@ export const estabelecimentosExemplo: EstabelecimentoExemplo[] = [
     totalUh: 64,
     leitosMinPorUh: 2,
     leitosMaxPorUh: 3,
+    totalLeitos: 154,
     contatos: contatos('solardoturista', null),
   },
   {
@@ -85,6 +93,7 @@ export const estabelecimentosExemplo: EstabelecimentoExemplo[] = [
     totalUh: 48,
     leitosMinPorUh: 2,
     leitosMaxPorUh: 5,
+    totalLeitos: 192,
     contatos: contatos('recantoverde', '5517999000007'),
   },
   {
@@ -94,6 +103,7 @@ export const estabelecimentosExemplo: EstabelecimentoExemplo[] = [
     totalUh: 22,
     leitosMinPorUh: 2,
     leitosMaxPorUh: 4,
+    totalLeitos: 70,
     contatos: contatos('solnascente', '5517999000008'),
   },
   {
@@ -103,6 +113,7 @@ export const estabelecimentosExemplo: EstabelecimentoExemplo[] = [
     totalUh: 18,
     leitosMinPorUh: 2,
     leitosMaxPorUh: 3,
+    totalLeitos: 43,
     contatos: contatos('recantodasflores', '5517999000009'),
   },
   {
@@ -112,6 +123,7 @@ export const estabelecimentosExemplo: EstabelecimentoExemplo[] = [
     totalUh: 15,
     leitosMinPorUh: 2,
     leitosMaxPorUh: 4,
+    totalLeitos: 48,
     contatos: contatos('caminhodasaguas', '5517999000010'),
   },
   {
@@ -121,6 +133,7 @@ export const estabelecimentosExemplo: EstabelecimentoExemplo[] = [
     totalUh: 12,
     leitosMinPorUh: 2,
     leitosMaxPorUh: 3,
+    totalLeitos: 29,
     contatos: contatos('ipeamarelo', '5517999000011'),
   },
   {
@@ -130,6 +143,7 @@ export const estabelecimentosExemplo: EstabelecimentoExemplo[] = [
     totalUh: 70,
     leitosMinPorUh: 2,
     leitosMaxPorUh: 5,
+    totalLeitos: 280,
     contatos: contatos('flatresidence', '5517999000012'),
   },
   {
@@ -139,6 +153,7 @@ export const estabelecimentosExemplo: EstabelecimentoExemplo[] = [
     totalUh: 10,
     leitosMinPorUh: 4,
     leitosMaxPorUh: 8,
+    totalLeitos: 64,
     contatos: contatos('mochileirofeliz', '5517999000013'),
   },
 ]
@@ -147,4 +162,5 @@ export const rhcExemplo = {
   totalUh: 850,
   leitosMinPorUh: 2,
   leitosMaxPorUh: 4,
+  totalLeitos: 2720,
 }

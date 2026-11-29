@@ -39,6 +39,7 @@ enum TipoDadoPeriodo {
 
 enum TipoHospedagem {
   HOTEL
+  HOTEL_FAZENDA
   RESORT
   POUSADA
   FLAT
@@ -145,6 +146,7 @@ model Administrador {
   conjuntosParametros   ConjuntoParametrosCalculo[]
   tentativasEnvio       TentativaEnvio[]
   historicoRespostas    HistoricoResposta[]
+  diariasMediasPeriodo  DiariaMediaPeriodo[]
 
   @@map("administrador")
 }
@@ -161,6 +163,9 @@ model Estabelecimento {
   totalUh         Int            @map("total_uh")
   leitosMinPorUh  Decimal?       @map("leitos_min_por_uh") @db.Decimal(7, 2)
   leitosMaxPorUh  Decimal?       @map("leitos_max_por_uh") @db.Decimal(7, 2)
+  // Leitos reais declarados no inventário (coluna LEITOS da aba MH). Opcional: sem ele, os
+  // indicadores de cobertura por leitos reais ficam de fora do cálculo.
+  totalLeitos     Int?           @map("total_leitos")
   ativo           Boolean        @default(true)
   atualizadoEm   DateTime       @default(now()) @map("atualizado_em") @db.Timestamptz()
 
@@ -190,6 +195,7 @@ model InventarioRhc {
   totalUh        Int      @map("total_uh")
   leitosMinPorUh Decimal  @map("leitos_min_por_uh") @db.Decimal(7, 2)
   leitosMaxPorUh Decimal  @map("leitos_max_por_uh") @db.Decimal(7, 2)
+  totalLeitos    Int?     @map("total_leitos")
   atualizadoEm  DateTime @default(now()) @map("atualizado_em") @db.Timestamptz()
 
   @@map("inventario_rhc")
@@ -199,8 +205,11 @@ model InventarioRhc {
 // 3. Pesquisas e períodos
 // =============================================================================
 
+// codigo segue a numeração do OTO nos formulários: "NNN/AA" (ex.: 001/26), sequencial por ano de abertura.
 model Pesquisa {
   id            BigInt         @id @default(autoincrement())
+  codigo        String         @unique @db.VarChar(20)
+  titulo        String         @db.VarChar(200)
   tipo          TipoPesquisa
   status        StatusPesquisa @default(ABERTA)
   criadaPor     BigInt         @map("criada_por")
@@ -226,6 +235,7 @@ model PeriodoReferencia {
 
   pesquisas            PesquisaPeriodo[]
   indicadoresHistoricos IndicadorHistorico[]
+  diariasMedias        DiariaMediaPeriodo[]
 
   @@unique([nome, dataInicio, dataFim, tipoDado], name: "uq_periodo_referencia")
   @@map("periodo_referencia")
@@ -302,6 +312,8 @@ model RespostaPesquisa {
   enviadaEm         DateTime           @default(now()) @map("enviada_em") @db.Timestamptz()
   atualizadaEm      DateTime           @default(now()) @map("atualizada_em") @db.Timestamptz()
   preferenciaBoletim PreferenciaBoletim @map("preferencia_boletim")
+  // Texto da opção "Outro:" do formulário (como prefere receber o boletim).
+  preferenciaBoletimOutro String?       @map("preferencia_boletim_outro") @db.VarChar(200)
   emailConfirmacao   String?            @map("email_confirmacao") @db.VarChar(254)
 
   convite   ConvitePesquisa    @relation(fields: [conviteId], references: [id])
@@ -390,6 +402,23 @@ model ParametroDiariaMedia {
   @@map("parametro_diaria_media")
 }
 
+// Diária média de um período específico (na planilha do OTO, cada período tem a sua, vinda da pesquisa
+// de diária média daquele mês ou feriado). Quando existe, vale no lugar da diária dos parâmetros ativos.
+model DiariaMediaPeriodo {
+  periodoId        BigInt          @map("periodo_id")
+  categoria        CategoriaDiaria
+  metodo           MetodoDiaria
+  valorDiariaMedia Decimal         @map("valor_diaria_media") @db.Decimal(12, 2)
+  atualizadoPor    BigInt          @map("atualizado_por")
+  atualizadoEm    DateTime        @default(now()) @map("atualizado_em") @db.Timestamptz()
+
+  periodo       PeriodoReferencia @relation(fields: [periodoId], references: [id], onDelete: Cascade)
+  administrador Administrador     @relation(fields: [atualizadoPor], references: [id])
+
+  @@id([periodoId, categoria, metodo])
+  @@map("diaria_media_periodo")
+}
+
 // =============================================================================
 // 8. Execuções de cálculo e indicadores calculados (UC09)
 // =============================================================================
@@ -404,6 +433,8 @@ model ExecucaoCalculo {
   status               StatusCalculo @default(EM_EXECUCAO)
   calculadoEm         DateTime      @default(now()) @map("calculado_em") @db.Timestamptz()
   mensagemErro         String?       @map("mensagem_erro")
+  // Diárias médias usadas neste cálculo, já com as do período no lugar das padrão (auditoria).
+  diariasMediasUsadas  Json?         @map("diarias_medias_usadas")
 
   pesquisaPeriodo    PesquisaPeriodo           @relation(fields: [pesquisaId, periodoId], references: [pesquisaId, periodoId])
   conjuntoParametros ConjuntoParametrosCalculo @relation(fields: [conjuntoParametrosId], references: [id])

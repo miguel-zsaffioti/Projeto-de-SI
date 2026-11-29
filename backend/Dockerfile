@@ -8,5 +8,5 @@ RUN npm install
 RUN npx prisma generate
 COPY . .
 EXPOSE 3001
-# Em runtime: aplica o schema no banco e inicia com hot-reload
-CMD ["sh", "-c", "npx prisma db push --skip-generate && npm run dev"]
+# Em runtime: aplica as migrations versionadas (prisma/migrations) e inicia com hot-reload
+CMD ["sh", "-c", "npx prisma migrate deploy && npm run dev"]

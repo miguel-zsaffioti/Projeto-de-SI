@@ -49,11 +49,11 @@ jobs:
         working-directory: ./backend
         run: npm install
 
-      - name: Gerar Prisma Client e aplicar Schema no banco
+      - name: Gerar Prisma Client e aplicar as migrations no banco
         working-directory: ./backend
         run: |
           npm run db:generate
-          npm run db:push
+          npm run db:deploy
 
       - name: Popular banco com Seed inicial
         working-directory: ./backend

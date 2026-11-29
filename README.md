@@ -42,7 +42,10 @@ docker compose up --build
 | Health check | http://localhost:3001/health |
 | PostgreSQL | localhost:5432 (usuário: `oto_user`, senha: `oto_pass`, db: `oto`) |
 
-> O banco é inicializado automaticamente com o schema em `database/schema.sql`.
+> Ao subir, o backend aplica as migrations de `backend/prisma/migrations` (`prisma migrate deploy`): tabelas, índices únicos parciais, CHECKs e as views `vw_acompanhamento_pesquisa` e `vw_indicadores_exportacao`. O arquivo `database/schema.sql` **não** é executado pelo Docker; ele é só a referência do modelo.
+>
+> **Banco criado antes das migrations** (com `db push`): rode `docker compose down -v` para recriar o volume, ou marque a migration inicial como aplicada e aplique o resto:
+> `docker compose exec backend npx prisma migrate resolve --applied 20261128120000_init && docker compose exec backend npx prisma migrate deploy`.
 
 Para parar:
 ```bash
@@ -64,7 +67,7 @@ docker compose down -v
 cd backend
 cp .env.example .env     # ajuste DATABASE_URL se necessário
 npm install
-npm run db:push          # aplica o schema Prisma no banco
+npm run db:deploy        # aplica as migrations no banco (tabelas, índices parciais, CHECKs e views)
 npm run db:seed          # popula admin, inventário, RHC e parâmetros
 npm run dev              # inicia com tsx --watch, hot-reload
 ```
@@ -72,8 +75,9 @@ npm run dev              # inicia com tsx --watch, hot-reload
 #### Comandos Prisma úteis
 
 ```bash
-npm run db:push      # aplica prisma/schema.prisma no banco (dev)
-npm run db:migrate   # cria e aplica uma migration versionada
+npm run db:deploy    # aplica as migrations de prisma/migrations (é o que o Docker e o CI usam)
+npm run db:migrate   # cria e aplica uma migration nova depois de alterar o schema.prisma
+npm run db:push      # só para protótipo: aplica o schema.prisma sem migration e SEM views/índices parciais
 npm run db:studio    # abre o Prisma Studio (UI do banco)
 npm run db:generate  # regenera o Prisma Client
 npm run db:seed      # dados iniciais (pode rodar várias vezes sem duplicar)
@@ -115,6 +119,20 @@ curl -X POST http://localhost:3001/api/auth/login \
   -d '{"email":"admin@oto.local","senha":"Admin@123"}'
 ```
 
+### Inventário de meios de hospedagem (RF08)
+
+Exige login. Somente leitura: o inventário é carregado pelo seed e não há cadastro nesta entrega.
+O estabelecimento é identificado por código interno + nome fantasia; o CNPJ não é usado (RN03).
+
+| Método | Rota | Descrição |
+|---|---|---|
+| GET | `/api/estabelecimentos` | Meios de hospedagem ativos (os que recebem a pesquisa), com contatos, UH e leitos, e o RHC |
+| GET | `/api/estabelecimentos?incluirInativos=true` | Inclui os inativos |
+
+`tipoHospedagem`: `HOTEL`, `HOTEL_FAZENDA`, `RESORT`, `POUSADA`, `FLAT`, `HOSTEL` ou `OUTRO` (RF08). Hotel fazenda, flat e hostel entram na taxa de ocupação geral, mas não nas UH nem na receita do RevPAR GERAL, como na planilha do OTO.
+Cada item traz também `totalLeitos` (leitos reais, coluna LEITOS da aba MH), que pode ser `null`; o total geral de leitos só vem preenchido quando todos têm o dado.
+Cada item traz `semEmail` e `semWhatsApp`, para a tela de Nova pesquisa avisar quem não receberá o e-mail automático (UC03 E1).
+
 ### Pesquisas e links únicos (UC02 / UC03)
 
 Rotas do administrador: exigem `Authorization: Bearer <token>` (sem token válido: `401 NAO_AUTENTICADO`).
@@ -122,8 +140,12 @@ Rotas do administrador: exigem `Authorization: Bearer <token>` (sem token válid
 | Método | Rota | Descrição |
 |---|---|---|
 | POST | `/api/pesquisas` | Cria a pesquisa e gera um link único para cada meio de hospedagem ativo do inventário |
-| GET | `/api/pesquisas` | Lista as pesquisas (mais recentes primeiro) com totais de períodos, convites e respondidos |
+| GET | `/api/pesquisas` | Lista as pesquisas (mais recentes primeiro) com os períodos (`id`, `nome`, datas, `tipoDado`) e totais de períodos, convites e respondidos |
 | GET | `/api/pesquisas/prazo-sugerido` | Prazo padrão de 5 dias úteis a partir de agora, para pré-preencher a tela |
+| GET | `/api/pesquisas/:pesquisaId` | Detalhe: períodos, quem criou, `aceitaRespostas` e resumo dos convites (pendentes, enviados, respondidos, com falha de e-mail) |
+| POST | `/api/pesquisas/:pesquisaId/encerrar` | Encerra a pesquisa antes do prazo (grava `ENCERRADA` e `encerradaEm`) |
+
+**Encerramento:** a pesquisa aceita respostas enquanto está `ABERTA` e dentro do prazo. Quando o prazo vence, a próxima consulta ao painel (`GET /api/pesquisas` ou `GET /api/pesquisas/:id`) grava `ENCERRADA` com `encerradaEm` igual ao prazo; não é preciso agendador. Encerrar de novo retorna `422 PESQUISA_JA_ENCERRADA`. Depois de encerrada, o formulário retorna `410 PESQUISA_ENCERRADA`, mas o administrador continua podendo corrigir campos (UC08 / RN10).
 
 Body do `POST /api/pesquisas`:
 
@@ -138,13 +160,24 @@ Body do `POST /api/pesquisas`:
 }
 ```
 
+- `codigo` (opcional): número no padrão do OTO, `NNN/AA` (aceita `001-26`). Sem ele, o sistema usa o próximo número do ano de abertura (`001/26`, `002/26`...). Número repetido: `409 CODIGO_DUPLICADO`.
+- `titulo` (opcional, até 200 caracteres): sem ele, vira `PESQUISA TO <TIPO> <PERÍODOS>`, como nos formulários (ex.: `PESQUISA TO CONSOLIDADA DEZEMBRO 2025, NATAL 2025 E ANO NOVO 2025/2026`). Número e título aparecem nas listas, no formulário e no assunto do e-mail.
 - `tipo`: `CONSOLIDADA` ou `EXPECTATIVA`. `tipoDado` de cada período: `REALIZADO` ou `ESPERADO`.
 - Datas no formato `AAAA-MM-DD`; a data de fim pode ser igual à de início, mas não anterior. Não pode repetir o mesmo período na pesquisa.
-- `tipo` e `tipoDado` precisam combinar: `CONSOLIDADA` aceita só períodos `REALIZADO`, e `EXPECTATIVA` só `ESPERADO` (senão, `400` apontando `periodos.N.tipoDado`).
+- O `tipo` é o rótulo principal e cada período tem o seu `tipoDado`, então a mesma pesquisa pode misturar realizado e esperado (como o formulário 001/26: Dezembro, Natal e Ano Novo realizados + Carnaval esperado). Precisa de ao menos um período do tipo principal (`CONSOLIDADA` → `REALIZADO`, `EXPECTATIVA` → `ESPERADO`); senão, `400` apontando `periodos.0.tipoDado`. O formulário devolve o `tipoDado` de cada período, para a tela perguntar "taxa de ocupação" ou "taxa esperada".
 - `prazoResposta` é opcional: sem ele, vale 5 dias úteis após a abertura (hoje só sábado e domingo são dias não úteis; a regra está isolada em `backend/src/lib/diasUteis.ts`, onde dá para incluir feriados). Aceita `AAAA-MM-DD` (vale até 23:59:59 de Brasília desse dia) ou data e hora ISO, e precisa ser futuro.
 - Períodos que já existem (mesmo nome, datas e tipo de dado) são reaproveitados.
 
-Resposta `201`: `pesquisa` (com `periodos` e `ordemExibicao`), `totalConvites` e `convites[]` com `id`, `status` (`PENDENTE`), `estabelecimento` e `link` (`<BASE_URL>/responder/<token>`).
+Resposta `201`: `pesquisa` (com `periodos` e `ordemExibicao`), `totalConvites`, `envio` e `convites[]`.
+
+**Envio automático (UC03):** ao criar, o sistema envia o link por e-mail ao contato cadastrado de cada estabelecimento e prepara a mensagem pronta de WhatsApp para quem tem WhatsApp. Cada convite traz:
+
+- `status`: `ENVIADO` se o e-mail saiu, senão `PENDENTE`;
+- `link`: `<BASE_URL>/responder/<token>`;
+- `email`: `{ status: "ENVIADO", para }`, `{ status: "FALHOU", para, erro }` ou `{ status: "SEM_CONTATO" }` (UC03 E1: sem e-mail, fica só na lista de WhatsApp);
+- `whatsapp`: `{ status: "PREPARADO", numero, mensagem, linkWhatsApp }` (o admin clica e envia), `{ status: "CONTATO_INVALIDO", numero, erro }` ou `{ status: "SEM_CONTATO" }`.
+
+`envio` resume o lote: `smtpConfigurado`, `emailsEnviados`, `emailsComFalha`, `semEmail` e `mensagensWhatsApp`. Uma falha de e-mail não desfaz a criação: fica registrada como `FALHOU` (UC03 E2) e o admin reenvia pelo UC07. Sem SMTP configurado, a pesquisa é criada e todos os e-mails ficam `FALHOU` com o motivo.
 
 **Como o link é formado:** o token é um HMAC-SHA256 do par (id da pesquisa, id do estabelecimento) com o segredo `LINK_TOKEN_SECRET` (se não existir, usa o `JWT_SECRET`). O banco guarda só o hash do token (RNF03). Como o token é reproduzível, o reenvio (RN08) refaz o mesmo link com `gerarTokenConviteDeterministico(pesquisaId, estabelecimentoId, env.linkTokenSecret)` e `<BASE_URL>/responder/<token>`, sem gerar link novo. Cada convite é único por pesquisa e estabelecimento.
 
@@ -178,7 +211,7 @@ Body do POST:
 }
 ```
 
-- `preferenciaBoletim`: `NAO_QUERO`, `WHATSAPP`, `EMAIL` ou `OUTRO`. `emailConfirmacao` é obrigatório só com `EMAIL`.
+- `preferenciaBoletim`: `NAO_QUERO`, `WHATSAPP`, `EMAIL` ou `OUTRO`. `emailConfirmacao` é obrigatório só com `EMAIL`; `preferenciaBoletimOutro` (texto do "Outro:", até 200 caracteres) é obrigatório só com `OUTRO`. Com outra preferência, os dois são gravados vazios.
 - Uma taxa de 0 a 100 é obrigatória para cada período da pesquisa.
 - `201` na primeira resposta, `200` na retificação (`retificada: true`, `camposAlterados`).
 
@@ -196,9 +229,21 @@ Exige login (`Authorization: Bearer <token>`). O admin corrige **um campo por ve
 
 | Método | Rota | Descrição |
 |---|---|---|
+| GET | `/api/respostas` | Lista as respostas para a auditoria, com filtros (abaixo) |
 | GET | `/api/respostas/:respostaId` | Resposta com estabelecimento e taxas por período |
 | PATCH | `/api/respostas/:respostaId` | Corrige ou apaga um campo |
 | GET | `/api/respostas/:respostaId/historico` | Alterações da resposta, a mais recente primeiro (estabelecimento e admin) |
+| GET | `/api/respostas/historico` | Histórico geral de todas as respostas, o mais recente primeiro |
+
+Filtros do `GET /api/respostas` (todos opcionais; `TODAS`/`TODOS` ou vazio = sem filtro):
+`tipo` (`CONSOLIDADA`, `EXPECTATIVA`), `status` (`COMPLETA` = nenhuma taxa apagada, `EXCLUIDO` = ao menos uma taxa apagada
+pelo admin), `pesquisaId`, `busca` (nome fantasia ou código interno), `pagina` (padrão 1) e `limite` (padrão 50, máx. 200).
+Cada item traz a resposta, `pesquisa` (`id`, `tipo`, `status`), `status`, `camposExcluidos` e `totalAlteracoes`;
+o envelope traz `total`, `pagina` e `limite`.
+
+Filtros do histórico geral: `pesquisaId`, `respostaId`, `tipo`, `autor` (`ESTABELECIMENTO`, `ADMINISTRADOR`), `pagina` e `limite`.
+Cada registro traz `alteradoEm`, `autor`, `administrador`, `acao` (`CORRECAO_ADMINISTRADOR`, `CAMPO_EXCLUIDO` ou
+`RETIFICACAO_ESTABELECIMENTO`), `respostaId`, `pesquisa`, `estabelecimento`, `campo`, `periodo`, `valorAnterior` e `valorNovo`.
 
 Body do PATCH (um dos formatos):
 
@@ -207,7 +252,10 @@ Body do PATCH (um dos formatos):
 { "campo": "taxaOcupacao", "periodoId": "1", "valor": null }
 { "campo": "preferenciaBoletim", "valor": "EMAIL" }
 { "campo": "emailConfirmacao", "valor": "gerente@hotel.com" }
+{ "campo": "preferenciaBoletimOutro", "valor": "Pelo Instagram" }
 ```
+
+Com a preferência `EMAIL`, o e-mail de confirmação não pode ser apagado, e a preferência só muda para `EMAIL` se já houver e-mail (`400 DADOS_INVALIDOS`); o banco também garante isso com um CHECK.
 
 A resposta traz `alterado` (`false` se o valor já era esse) e `indicadoresRecalculados`: se a pesquisa já tinha indicadores calculados, corrigir uma taxa recalcula na hora. A retificação pelo próprio estabelecimento continua pelo formulário (`POST /api/formulario/:token/resposta`) enquanto a pesquisa estiver aberta.
 
@@ -219,30 +267,46 @@ data da resposta. O reenvio mantém o mesmo link único do convite.
 | Método | Rota | Descrição |
 |---|---|---|
 | GET | `/api/pesquisas/:pesquisaId/respondentes` | Resumo e lista de respondentes/pendentes |
+| GET | `/api/pesquisas/:pesquisaId/respondentes?status=PENDENTES` | Só quem ainda não respondeu (UC06 passo 4). Também aceita `PENDENTE`, `ENVIADO` e `RESPONDIDO` |
 | POST | `/api/pesquisas/:pesquisaId/respondentes/reenviar` | Reenvia por e-mail ou prepara mensagem para WhatsApp |
 
-Body do reenvio:
+Cada item do painel traz o `status` gravado no banco (`PENDENTE` = nada saiu ainda, `ENVIADO`, `RESPONDIDO`),
+`respostaId` (para abrir a resposta e corrigir pelo UC08; `null` se não respondeu), `respondidoEm`, `ultimoEnvioEm`,
+`ultimaTentativa` (`canal`, `status`, `tentadoEm`, `erro`), `falhaNoEmail` e os contatos.
+O `resumo` traz `total`, `respondentes`, `pendentes` (não responderam), `enviados`, `naoEnviados` e `comFalhaNoEmail`.
+
+Body do reenvio (um dos formatos):
 
 ```json
-{
-  "conviteIds": ["1", "2"],
-  "canal": "EMAIL",
-  "tokens": {
-    "1": "token-original-do-convite",
-    "2": "outro-token-original"
-  }
-}
+{ "conviteIds": ["1", "2"], "canal": "EMAIL" }
+{ "todosPendentes": true, "canal": "WHATSAPP" }
 ```
 
-No canal `WHATSAPP`, a resposta inclui a mensagem pronta e uma URL `wa.me` com o texto
-preenchido para o administrador enviar. O token original não é persistido pelo sistema.
-Por isso, o reenvio recebe os tokens
-originais gerados na criação da pesquisa e valida cada um contra o hash armazenado
-antes de enviar.
+O link **não** é enviado pelo cliente: o servidor refaz o mesmo link único de cada convite
+(`gerarTokenConviteDeterministico`) e confere com o hash guardado antes de enviar (RN08).
+Só é possível reenviar com a pesquisa `ABERTA` e dentro do prazo (senão, `422 PESQUISA_ENCERRADA`).
+
+Cada item de `resultados` traz o próprio `status`, e um item com problema não interrompe o lote:
+
+| `status` | Quando |
+|---|---|
+| `ENVIADO` | E-mail aceito pelo SMTP |
+| `PREPARADO` | Mensagem de WhatsApp pronta: `mensagem`, `link` e `linkWhatsApp` (`wa.me` com o texto preenchido) |
+| `FALHOU` | O SMTP recusou; o motivo vai em `mensagem` e fica em `tentativa_envio.mensagem_erro` |
+| `SEM_CONTATO` | Sem contato do canal (ou WhatsApp inválido); `sugestaoCanal` indica o outro canal, se existir (UC07 E1) |
+| `JA_RESPONDEU` | O estabelecimento já respondeu; nada é enviado |
+| `LINK_INDISPONIVEL` | O link não pôde ser refeito (segredo dos links trocado) |
+
+`resumo` traz a contagem de cada status.
 
 Para e-mail, configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`,
 `SMTP_PASS` e `SMTP_FROM`. Sem SMTP configurado, a API retorna
 `503 SMTP_NAO_CONFIGURADO` em vez de registrar um falso envio.
+
+**Registro das tentativas:** cada envio vira uma linha em `tentativa_envio`. E-mail aceito pelo SMTP fica
+`ENVIADO` (com o id da mensagem em `identificador_provedor`) e o convite passa a `ENVIADO`. Se o SMTP recusar,
+a tentativa fica `FALHOU` com o motivo em `mensagem_erro`, o convite mantém o status e o lote continua
+para os próximos (cada item traz o próprio `status`). WhatsApp fica sempre `PREPARADO` (RN04).
 
 ### Indicadores (UC09)
 
@@ -253,21 +317,25 @@ Exige login. Cada cálculo cria uma nova execução por período; as anteriores 
 | POST | `/api/pesquisas/:pesquisaId/indicadores/calcular` | Calcula todos os períodos com os parâmetros ativos |
 | GET | `/api/pesquisas/:pesquisaId/indicadores` | Último cálculo de cada período (`status: null` se ainda não calculou) |
 
-Cada período traz `status` (`CONCLUIDO` ou `FALHOU` quando ninguém respondeu aquele período), `mensagem` (ex.: RevPAR pendente por falta de diária média) e a lista `indicadores` com `{ codigo, dimensao, valor, unidade }`:
+Cada período traz `status` (`CONCLUIDO` ou `FALHOU` quando ninguém respondeu aquele período), `mensagem` (ex.: RevPAR pendente por falta de diária média, receita GERAL pendente ou falta dos leitos reais no inventário) e a lista `indicadores` com `{ codigo, dimensao, valor, unidade }`:
 
 | Código | Dimensão | O que é |
 |---|---|---|
 | `TAXA_OCUPACAO_PONDERADA` | TOTAL | Σ(taxa × UH) / Σ UH dos respondentes |
-| `TURISTAS_RESPONDENTES`, `TURISTAS_NAO_RESPONDENTES`, `TURISTAS_MEIOS_REGULARES` | TOTAL | Leitos médios × taxa × diárias |
+| `TURISTAS_RESPONDENTES`, `TURISTAS_NAO_RESPONDENTES`, `TURISTAS_MEIOS_REGULARES` | TOTAL | Leitos médios × taxa × diárias (não respondentes: leitos médios dos MH que não responderam × taxa ponderada × diárias) |
 | `TURISTAS_RHC` | TOTAL | Leitos médios do RHC × taxa ponderada × diárias |
 | `TURISTAS_DAY_USE`, `TURISTAS_DAY_USE_POR_DIA` | TOTAL | Hospedados por dia / (1 − % day use) − hospedados por dia |
 | `TURISTAS_TOTAL`, `TURISTAS_POR_DIA` | TOTAL | Regulares + RHC + day use |
-| `COBERTURA_ESTABELECIMENTOS`, `COBERTURA_LEITOS` | TOTAL | % de respondentes |
-| `ESTABELECIMENTOS_RESPONDENTES`, `LEITOS_RESPONDENTES` | TOTAL | Base da cobertura |
-| `ESTABELECIMENTOS_POR_FAIXA` | EXCELENTE, OTIMA, BOA, REGULAR, RUIM | Faixas 81–100, 61–80, 41–60, 21–40, 0–20 |
+| `COBERTURA_ESTABELECIMENTOS` | TOTAL | % dos meios de hospedagem que responderam |
+| `COBERTURA_LEITOS` | TOTAL | Leitos médios dos respondentes / (leitos médios dos MH + do RHC), a linha "% LEITOS DOS RESPONDENTES – MÉDIA" |
+| `COBERTURA_LEITOS_REAIS` | TOTAL | Leitos reais dos respondentes / (leitos reais dos MH + do RHC), a linha "% DOS LEITOS RESPONDENTES – GERAL". Só aparece quando todo o inventário ativo e o RHC têm `totalLeitos` |
+| `ESTABELECIMENTOS_RESPONDENTES`, `LEITOS_RESPONDENTES`, `LEITOS_REAIS_RESPONDENTES` | TOTAL | Base da cobertura |
+| `ESTABELECIMENTOS_POR_FAIXA` | EXCELENTE, OTIMA, BOA, REGULAR, RUIM | Quantidade de respondentes nas faixas 81–100, 61–80, 41–60, 21–40 e até 20% (uma taxa com decimais entre duas faixas, como 80,5%, fica na de baixo) |
+| `ESTABELECIMENTOS_POR_FAIXA_PERCENTUAL` | Mesmas faixas | % dos respondentes em cada faixa (bloco "% FAIXA DE OCUPAÇÃO DOS MH RESPONDENTES") |
+| `LEITOS_REAIS_POR_FAIXA_PERCENTUAL` | Mesmas faixas | % dos leitos reais respondentes em cada faixa (só com `totalLeitos`) |
 | `TAXA_OCUPACAO_POR_TIPO` | HOTEL, RESORT, POUSADA, GERAL | Taxa ponderada só daquele tipo (sem respondentes do tipo, usa a geral) |
-| `REVPAR_ARITMETICA`, `REVPAR_PONDERADA` | HOTEL, RESORT, POUSADA, GERAL | Diária média × taxa do tipo |
-| `RECEITA_ESTIMADA_ARITMETICA`, `RECEITA_ESTIMADA_PONDERADA` | HOTEL, RESORT, POUSADA, GERAL | RevPAR × UH do tipo no inventário × diárias |
+| `REVPAR_ARITMETICA`, `REVPAR_PONDERADA` | HOTEL, RESORT, POUSADA, GERAL | Diária média × taxa do tipo (GERAL: diária GERAL × taxa ponderada geral) |
+| `RECEITA_ESTIMADA_ARITMETICA`, `RECEITA_ESTIMADA_PONDERADA` | HOTEL, RESORT, POUSADA, GERAL | RevPAR × UH do tipo no inventário × diárias. GERAL é a soma das receitas de HOTEL, RESORT e POUSADA, e só aparece quando os três têm diária média no método |
 
 Diárias do período = dias de início a fim, contando os dois (outubro = 31, 31/10 a 02/11 = 3).
 
@@ -278,6 +346,126 @@ Diárias do período = dias de início a fim, contando os dois (outubro = 31, 31
 | 422 | `PARAMETROS_AUSENTES` / `RHC_AUSENTE` / `INVENTARIO_INCOMPLETO` | Falta dado de base para o cálculo |
 
 O cálculo fica em `backend/src/modules/indicadores/calculo.ts` (sem banco), conferido por `npm test` contra a planilha de conferência em `backend/tests/planilha-oto.ts`.
+
+### Parâmetros de cálculo (UC10)
+
+Exige login. Os parâmetros são o % de day use e a diária média por tipo de hospedagem (`HOTEL`, `RESORT`, `POUSADA`, `GERAL`), aritmética e ponderada (RF09).
+
+| Método | Rota | Descrição |
+|---|---|---|
+| GET | `/api/parametros` | Conjunto ativo, sempre com as 8 diárias (`valor: null` = não informada) |
+| PUT | `/api/parametros` | Grava novos valores; vale para os próximos cálculos |
+| GET | `/api/parametros/historico` | Todos os conjuntos já gravados, o mais recente primeiro |
+
+Body do PUT:
+
+```json
+{
+  "percentualDayUse": 15.15,
+  "diariasMedias": [
+    { "categoria": "HOTEL", "metodo": "PONDERADA", "valor": 350.5 },
+    { "categoria": "GERAL", "metodo": "ARITMETICA", "valor": null }
+  ],
+  "observacao": "Pesquisa de diárias de novembro"
+}
+```
+
+- `percentualDayUse` de 0 a 99,99 e diária média ≥ 0, no máximo 2 casas decimais (aceita `"16,5"`). Valor inválido retorna `400 DADOS_INVALIDOS` apontando o campo (ex.: `diariasMedias.0.valor`) e nada é gravado (UC10 E1).
+- Diárias não enviadas continuam com o valor atual; `valor: null` apaga a diária daquele tipo/método e o RevPAR dele fica pendente no cálculo (UC09 E2).
+- Cada gravação cria um conjunto novo e desativa o anterior, então os cálculos já feitos continuam ligados aos parâmetros que usaram. O banco garante um só conjunto ativo (índice único parcial).
+
+**Diária média por período.** Na planilha do OTO cada período tem a sua diária (da pesquisa de diária média daquele
+mês ou feriado). Os parâmetros acima são o padrão; um período pode ter diárias próprias, que valem no lugar delas:
+
+| Método | Rota | Descrição |
+|---|---|---|
+| GET | `/api/parametros/periodos/:periodoId` | As 8 combinações com `valorPeriodo`, `valorPadrao`, `valorUsado` e `origem` (`PERIODO`, `PARAMETROS` ou `null`) |
+| PUT | `/api/parametros/periodos/:periodoId` | Grava as diárias do período; `valor: null` apaga e volta ao padrão |
+
+Body do PUT: `{ "diariasMedias": [{ "categoria": "RESORT", "metodo": "ARITMETICA", "valor": 925.53 }] }`, com as
+mesmas regras de valor dos parâmetros. Os ids dos períodos vêm de `GET /api/indicadores/periodos` ou da pesquisa.
+Gravar não recalcula nada: o próximo cálculo usa os valores novos, e cada execução guarda em
+`diariasMediasUsadas` as diárias que usou e a origem de cada uma. Período inexistente: `404 PERIODO_NAO_ENCONTRADO`.
+
+### Importação de indicadores históricos (UC11)
+
+Exige login. Importa só indicadores já calculados (RN21), salvos como **CSV**. O formato é reconhecido sozinho.
+
+**1. Aba ACUMULADO da planilha do OTO (o caso normal).** No Excel, abra a aba ACUMULADO e use
+*Salvar como → CSV UTF-8* (ou *CSV separado por ponto e vírgula*). O Excel salva só a aba aberta e grava os
+números como aparecem na tela, então deixe os percentuais com 2 casas (`48,49%`) para não perder precisão.
+
+- Períodos: a linha com `TAXA OCUPAÇÃO – CONSOLIDADA <NOME>` (realizado) ou `TAXA OCUPAÇÃO – EXPECTATIVA <NOME>`
+  (esperado). O nome do período é o texto depois de CONSOLIDADA/EXPECTATIVA, como está na planilha.
+- Rótulos: a coluna à esquerda do primeiro período (B). Cada rótulo vira um código; a tabela está em
+  `backend/src/modules/importacoes/planilhaAcumulado.ts` (ex.: "TAXA DE OCUPAÇÃO HOTELEIRA" → `TAXA_OCUPACAO_PONDERADA`,
+  "% DOS LEITOS RESPONDENTES – GERAL" → `COBERTURA_LEITOS_REAIS`, faixas → `ESTABELECIMENTOS_POR_FAIXA_PERCENTUAL`).
+  Diária média, RevPAR, UH e receita viram `DIARIA_MEDIA_<METODO>`, `REVPAR_<METODO>`, `UH_POR_TIPO` e
+  `RECEITA_ESTIMADA_<METODO>`, com a dimensão `HOTEL`, `RESORT`, `POUSADA` ou `GERAL` (a linha de total sem rótulo da receita é a GERAL).
+- O bloco por meio de hospedagem (nome, leitos e taxa de cada um, de "MEIO DE HOSPEDAGEM" até "% FAIXA DE OCUPAÇÃO")
+  **não é importado** (LGPD); a prévia avisa quantas linhas ficaram de fora. Rótulos desconhecidos também ficam de fora, com aviso.
+- Percentual com `%` é lido como está; sem `%` é fração da planilha (`0,4849` = 48,49%).
+- Português (`1.234,56`) ou inglês (`1,234.56`): o separador decimal é detectado pelo arquivo inteiro.
+- Coluna que repete um período (os "ATUAL" do fim da aba) é ignorada se os valores forem iguais; com valores
+  diferentes, é erro.
+- Datas: a aba não tem. Nome de mês (`SETEMBRO 2026`, `MARÇO DE 2026`) vira o mês inteiro, e a prévia avisa se a
+  linha de diárias não bate com os dias do mês. Feriados e eventos (`NATAL 2025`, `CARNAVAL 2026`) vêm com
+  `precisaDatas: true` e as datas são informadas na confirmação (ver abaixo); `datasSugeridas` traz as de um
+  período com o mesmo nome que já esteja no sistema.
+
+**2. Modelo do sistema**, para dados que não estão na aba ACUMULADO. Períodos nas colunas, indicadores nas linhas:
+
+```text
+indicador;dimensao;unidade;Outubro/2025;Finados 2025
+data_inicio;;;2025-10-01;31/10/2025
+data_fim;;;2025-10-31;02/11/2025
+tipo_dado;;;REALIZADO;REALIZADO
+TAXA_OCUPACAO_PONDERADA;TOTAL;%;72,5;95
+TURISTAS_TOTAL;;turistas;1.182.340;48.210
+REVPAR_PONDERADA;HOTEL;R$;250,10;300
+```
+
+- Linha 1: `indicador`, `dimensao`, `unidade` e o nome de cada período (coluna D em diante).
+- `data_inicio` e `data_fim` (AAAA-MM-DD ou DD/MM/AAAA) são obrigatórias; `tipo_dado` é opcional (padrão `REALIZADO`).
+- Código do indicador em maiúsculas com `_` (os mesmos do cálculo, ex.: `TURISTAS_TOTAL`); dimensão vazia vale `TOTAL`.
+- Separador `;` ou `,` (detectado sozinho). Com `;` (Excel em português), vírgula é decimal e ponto é milhar: `72,5`, `1.182.340`, `1.234,5`. Com `,`, ponto é decimal (`72.5`). Célula vazia = indicador não informado no período.
+
+| Método | Rota | Descrição |
+|---|---|---|
+| POST | `/api/importacoes` | Lê o arquivo e devolve a **prévia** (nada é gravado em `indicador_historico` ainda) |
+| GET | `/api/importacoes` | Importações feitas, com status (`PREVIA`, `IMPORTADA`, `FALHOU`) |
+| GET | `/api/importacoes/:importacaoId` | Prévia ou resultado de uma importação |
+| POST | `/api/importacoes/:importacaoId/confirmar` | Grava os indicadores da prévia, marcados como importados |
+
+Body do POST (o front lê o arquivo com `FileReader.readAsText` e envia o texto; até 5 MB):
+
+```json
+{ "nomeArquivo": "historico-2024.csv", "conteudo": "indicador;dimensao;unidade;..." }
+```
+
+A prévia traz `formato` (`ACUMULADO` ou `MODELO_SISTEMA`), `avisos[]`, `periodos[]` (coluna, nome, datas, `diarias`,
+`precisaDatas`, `datasSugeridas`, `totalIndicadores`, `existente`, `indicadoresJaImportados`, `temIndicadoresCalculados`),
+`indicadores[]` (código, dimensão, unidade e valor por coluna), `periodosSemDatas`, `periodosParaDecidir`
+(colunas que já têm indicadores importados, UC11 A1) e `arquivoJaImportado` se o mesmo arquivo já foi importado.
+
+Formato errado retorna `422 FORMATO_INVALIDO` com `campos` apontando linha e coluna
+(ex.: `{ "campo": "linha 6, coluna D", "mensagem": "Valor inválido: \"abc\"" }`), nada é importado (UC11 E1)
+e a tentativa fica registrada com status `FALHOU`.
+
+**Confirmação:** body `{ "datas": { "F": { "dataInicio": "2025-12-24", "dataFim": "2025-12-28" } }, "decisoes": { "D": "SUBSTITUIR", "E": "IGNORAR" } }`.
+
+- `datas`: obrigatório para cada coluna de `periodosSemDatas` que não for ignorada (AAAA-MM-DD). Faltando:
+  `400 DATAS_PENDENTES` apontando `datas.<coluna>`. Também serve para corrigir as datas de um mês. Se os dias não
+  baterem com as diárias da planilha (Natal 2025 com 5 diárias: 24 a 28/12), a importação segue e a resposta traz
+  um aviso em `avisos[]`, porque a própria planilha tem casos assim (Carnaval 2026).
+- `decisoes`: a letra da coluna de cada período que já tem indicadores importados (sem conflito, `{}` basta). Um
+  período sem datas na planilha só é comparado depois de receber as datas, então o conflito dele aparece na confirmação.
+- Um período que já existe no sistema com o mesmo nome (sem diferenciar maiúsculas), datas e tipo é reaproveitado.
+
+ `SUBSTITUIR` apaga os indicadores que
+outras planilhas importaram para aquele período e grava os novos; `IGNORAR` não importa aquela coluna. Os
+indicadores calculados pelo sistema nunca são apagados. Faltando decisão: `400 DECISAO_PENDENTE` apontando
+`decisoes.<coluna>`. Tudo é gravado numa transação; confirmar de novo retorna `422 IMPORTACAO_JA_PROCESSADA`.
 
 ### Exportação CSV (UC12)
 
@@ -290,6 +478,13 @@ Exige login e exporta somente indicadores agregados, sem respostas individuais.
 
 O arquivo pode reunir indicadores calculados e importados, identificados pela coluna
 `origem`. Sem indicadores para o filtro, a API retorna `422 SEM_INDICADORES`.
+
+Para montar o filtro e exportar sem escolher uma pesquisa (inclui períodos que só têm histórico importado):
+
+| Método | Rota | Descrição |
+|---|---|---|
+| GET | `/api/indicadores/periodos` | Períodos com indicadores, com `calculado`, `importado` e `pesquisaIds` (`?origem=IMPORTADO` ou `CALCULADO` filtra) |
+| GET | `/api/indicadores/exportar.csv?periodoIds=1,2` | CSV dos períodos escolhidos: último cálculo concluído de cada um ou, sem cálculo, o histórico importado |
 
 ### Frontend
 
@@ -310,7 +505,8 @@ npm run dev              # http://localhost:5173
 Projeto-de-SI/
 ├── backend/                    # API Express.js + TypeScript + Prisma
 │   ├── prisma/
-│   │   └── schema.prisma       # fonte de verdade do banco (todos os modelos OTO)
+│   │   ├── schema.prisma       # fonte de verdade do banco (todos os modelos OTO)
+│   │   └── migrations/         # migrations versionadas (inclui índices parciais, CHECKs e views)
 │   ├── prisma/dados/           # inventário, RHC e parâmetros usados no seed
 │   ├── prisma/seed.ts          # npm run db:seed
 │   ├── src/
@@ -321,8 +517,10 @@ Projeto-de-SI/
 │   │   ├── middlewares/        # autenticação do admin e tratamento de erros
 │   │   ├── modules/
 │   │   │   ├── auth/           # login do administrador
+│   │   │   ├── estabelecimentos/ # consulta do inventário (somente leitura)
+│   │   │   ├── parametros/     # % de day use e diárias médias (UC10)
+│   │   │   ├── importacoes/    # importação do histórico em CSV (UC11)
 │   │   │   ├── pesquisas/      # criar pesquisa e gerar links únicos
-│   │   │   └── formulario/     # formulário de resposta por link único
 │   │   │   ├── formulario/     # formulário de resposta por link único
 │   │   │   ├── indicadores/    # cálculo dos indicadores (calculo.ts) e rotas
 │   │   │   └── respostas/      # correção pelo admin e histórico
@@ -347,7 +545,7 @@ Projeto-de-SI/
 │   ├── vite.config.ts
 │   └── Dockerfile
 ├── database/
-│   └── schema.sql              # schema SQL de referência (Prisma é o ativo)
+│   └── schema.sql              # schema SQL de referência (não é executado; o banco vem das migrations)
 ├── docker-compose.yml
 └── README.md
 ```

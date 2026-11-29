@@ -1,6 +1,8 @@
 import 'dotenv/config'
+import { randomUUID } from 'crypto'
 import { PrismaClient } from '@prisma/client'
-import { calcularHashToken, gerarTokenConvite } from '../src/lib/token'
+import { env } from '../src/config/env'
+import { calcularHashToken, gerarTokenConviteDeterministico } from '../src/lib/token'
 
 const prisma = new PrismaClient()
 const SETE_DIAS_EM_MS = 7 * 24 * 60 * 60 * 1000
@@ -36,6 +38,8 @@ export async function criarPesquisaDemo() {
 
   const pesquisa = await prisma.pesquisa.create({
     data: {
+      codigo: `DEMO-${randomUUID().slice(0, 8)}`,
+      titulo: 'PESQUISA TO CONSOLIDADA OUTUBRO/2026 E FERIADO DE FINADOS 2026 (DEMONSTRAÇÃO)',
       tipo: 'CONSOLIDADA',
       criadaPor: administrador.id,
       prazoResposta: new Date(Date.now() + SETE_DIAS_EM_MS),
@@ -51,7 +55,8 @@ export async function criarPesquisaDemo() {
   const convites = []
 
   for (const estabelecimento of estabelecimentos) {
-    const token = gerarTokenConvite()
+    // Mesmo token que a API gera: assim o reenvio (RN08) consegue refazer o link destes convites.
+    const token = gerarTokenConviteDeterministico(pesquisa.id, estabelecimento.id, env.linkTokenSecret)
 
     await prisma.convitePesquisa.create({
       data: {
@@ -69,7 +74,7 @@ export async function criarPesquisaDemo() {
 
 async function main() {
   const { pesquisaId, convites } = await criarPesquisaDemo()
-  const baseUrl = process.env.BASE_URL ?? 'http://localhost:5173'
+  const baseUrl = env.baseUrl
 
   console.log(`Pesquisa de demonstração #${pesquisaId} criada. Links únicos:\n`)
   for (const { nomeFantasia, token } of convites) {

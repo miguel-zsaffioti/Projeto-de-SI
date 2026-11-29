@@ -49,8 +49,27 @@ const prazoRespostaSchema = z.preprocess(
     .optional(),
 )
 
+// Número no padrão do OTO: "001/26" (aceita também "001-26" e "1/26").
+const codigoSchema = z.preprocess(
+  vazioParaUndefined,
+  z
+    .string({ invalid_type_error: 'Número inválido' })
+    .trim()
+    .regex(/^\d{1,3}[/-]\d{2}$/, 'Use o formato NNN/AA (ex.: 001/26)')
+    .transform((valor) => {
+      const [numero, ano] = valor.split(/[/-]/)
+      return `${numero.padStart(3, '0')}/${ano}`
+    })
+    .optional(),
+)
+
 export const criarPesquisaSchema = z
   .object({
+    codigo: codigoSchema,
+    titulo: z.preprocess(
+      vazioParaUndefined,
+      z.string({ invalid_type_error: 'Título inválido' }).trim().max(200, 'O título deve ter no máximo 200 caracteres').optional(),
+    ),
     tipo: z.enum(['CONSOLIDADA', 'EXPECTATIVA'], {
       required_error: 'Escolha o tipo da pesquisa',
       invalid_type_error: 'Tipo de pesquisa inválido',
@@ -64,18 +83,20 @@ export const criarPesquisaSchema = z
     prazoResposta: prazoRespostaSchema,
   })
   .superRefine((dados, ctx) => {
-    // Consolidada trabalha com dado realizado; Expectativa, com dado esperado (RF02 / UC02 A1 e A2).
-    const tipoDadoEsperado = dados.tipo === 'CONSOLIDADA' ? 'REALIZADO' : 'ESPERADO'
-    const mensagem =
-      dados.tipo === 'CONSOLIDADA'
-        ? 'Em uma pesquisa Consolidada, todos os períodos devem ser de dado realizado'
-        : 'Em uma pesquisa de Expectativa, todos os períodos devem ser de dado esperado'
-
-    dados.periodos.forEach((periodo, indice) => {
-      if (periodo.tipoDado !== tipoDadoEsperado) {
-        ctx.addIssue({ code: 'custom', path: ['periodos', indice, 'tipoDado'], message: mensagem })
-      }
-    })
+    // O tipo é o rótulo principal da pesquisa e cada período tem o seu tipo de dado. Como no formulário
+    // 001/26 do OTO, uma pesquisa Consolidada pode perguntar também a expectativa de um feriado próximo
+    // (Dezembro, Natal e Ano Novo realizados + Carnaval esperado). Basta um período do tipo principal.
+    const tipoDadoPrincipal = dados.tipo === 'CONSOLIDADA' ? 'REALIZADO' : 'ESPERADO'
+    if (dados.periodos.length > 0 && !dados.periodos.some((periodo) => periodo.tipoDado === tipoDadoPrincipal)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['periodos', 0, 'tipoDado'],
+        message:
+          dados.tipo === 'CONSOLIDADA'
+            ? 'Uma pesquisa Consolidada precisa de ao menos um período de dado realizado'
+            : 'Uma pesquisa de Expectativa precisa de ao menos um período de dado esperado',
+      })
+    }
 
     const vistos = new Set<string>()
 
