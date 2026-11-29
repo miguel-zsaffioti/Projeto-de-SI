@@ -6,11 +6,14 @@ import { reenviarSchema } from '../src/modules/respondentes/respondentes.schemas
 import { LinhaCsv, montarCsv } from '../src/modules/indicadores/exportacao.service'
 
 describe('Reenvio de link', () => {
-  it('exige o token original de cada convite', () => {
+  it('exige ao menos um conviteId ou todosPendentes: true', () => {
     assert.throws(
-      () => reenviarSchema.parse({ conviteIds: ['1'], canal: 'EMAIL' }),
+      () => reenviarSchema.parse({ canal: 'EMAIL' }),
       (erro: unknown) => erro instanceof ZodError,
     )
+
+    const valido = reenviarSchema.parse({ conviteIds: ['1'], canal: 'EMAIL' })
+    assert.equal(valido.canal, 'EMAIL')
   })
 
   it('gera mensagem e ação de WhatsApp com texto preenchido', () => {

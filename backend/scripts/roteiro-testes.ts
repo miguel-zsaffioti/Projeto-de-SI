@@ -883,6 +883,15 @@ async function parte6Correcao() {
 
   await testarApi(
     '6.10',
+    'Informar e-mail de confirmação e trocar preferência do boletim para e-mail',
+    corrigir({ campo: 'emailConfirmacao', valor: 'gerente@resort.com' }),
+    200,
+    'emailConfirmacao gravado antes da troca de preferência',
+    (corpo) => corpo.alterado === true && corpo.resposta?.emailConfirmacao === 'gerente@resort.com',
+  )
+
+  await testarApi(
+    '6.10b',
     'Trocar a preferência do boletim para e-mail',
     corrigir({ campo: 'preferenciaBoletim', valor: 'EMAIL' }),
     200,
@@ -895,10 +904,10 @@ async function parte6Correcao() {
     'Histórico da resposta',
     { metodo: 'GET', caminho: `${caminho}/historico`, token: tokenAdmin },
     200,
-    '4 alterações do ADMINISTRADOR, a mais recente primeiro',
+    '5 alterações do ADMINISTRADOR, a mais recente primeiro',
     (corpo) =>
       Array.isArray(corpo) &&
-      corpo.length === 4 &&
+      corpo.length === 5 &&
       corpo.every((item: { autor: string }) => item.autor === 'ADMINISTRADOR') &&
       corpo[0].campo === 'preferenciaBoletim',
   )
