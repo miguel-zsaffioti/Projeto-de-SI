@@ -39,6 +39,21 @@
   background: #f4f8ff;
 }
 
+.respostas-exportar:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.respostas-alerta {
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 0.85rem;
+}
+
 .respostas-filtros {
   display: grid;
   grid-template-columns: minmax(240px, 320px) minmax(240px, 1fr);
@@ -220,6 +235,11 @@
 .status.respondido {
   background: #e8f1ff;
   color: #2568d9;
+}
+
+.status.enviado {
+  background: #fff4d6;
+  color: #9a6700;
 }
 
 .status.pendente {
