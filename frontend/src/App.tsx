@@ -8,6 +8,7 @@ import { lerSessao } from './lib/sessao'
 import Indicadores from './pages/Indicadores'
 import Pesquisa from './pages/Pesquisa'
 import Parametros from './pages/Parametros'
+import RespostaPesquisa from './pages/RespostaPesquisa'
 
 function RotaPrivada({ children }: { children: ReactNode }) {
   if (!lerSessao()) return <Navigate to="/login" replace />
@@ -18,6 +19,8 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      {/* Link único enviado ao estabelecimento (público, sem login). */}
+      <Route path="/responder/:token" element={<RespostaPesquisa />} />
       <Route
         path="/auditoria"
         element={

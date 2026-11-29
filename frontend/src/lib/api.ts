@@ -1,3 +1,5 @@
+import { encerrarSessao, lerSessao } from './sessao'
+
 const API_URL = (import.meta.env.VITE_API_URL ?? 'http://localhost:3001').replace(/\/$/, '')
 
 export type CampoInvalido = {
@@ -55,4 +57,22 @@ export async function api<T>(caminho: string, opcoes: RequestInit = {}): Promise
   }
 
   return corpo as T
+}
+
+// Chamadas das telas do administrador: envia o token da sessão e, se ela expirou, volta para o login.
+export async function apiAdmin<T>(caminho: string, opcoes: RequestInit = {}): Promise<T> {
+  const token = lerSessao()?.token
+
+  try {
+    return await api<T>(caminho, {
+      ...opcoes,
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...opcoes.headers },
+    })
+  } catch (erro) {
+    if (erro instanceof ErroApi && erro.codigo === 'NAO_AUTENTICADO') {
+      encerrarSessao()
+      window.location.assign('/login')
+    }
+    throw erro
+  }
 }
