@@ -84,7 +84,7 @@ export const periodosDaPlanilha: PeriodoDaPlanilha[] = [
       turistasTotal: 223853.49,
       turistasPorDia: 7221.08,
       coberturaEstabelecimentos: 61.5385,
-      coberturaLeitos: 60.369,
+      coberturaLeitos: 43.1621,
       faixas: { EXCELENTE: 1, OTIMA: 3, BOA: 3, REGULAR: 1, RUIM: 0 },
       revpar: [
         { categoria: 'HOTEL', aritmetica: 181.39, ponderada: 195.56 },
@@ -126,7 +126,7 @@ export const periodosDaPlanilha: PeriodoDaPlanilha[] = [
       turistasTotal: 29653.61,
       turistasPorDia: 9884.54,
       coberturaEstabelecimentos: 61.5385,
-      coberturaLeitos: 60.369,
+      coberturaLeitos: 43.1621,
       faixas: { EXCELENTE: 6, OTIMA: 2, BOA: 0, REGULAR: 0, RUIM: 0 },
       revpar: [
         { categoria: 'HOTEL', aritmetica: 304.08, ponderada: 327.83 },

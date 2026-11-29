@@ -66,11 +66,10 @@ describe('Testes de Integração — Regras de Banco, Views e Segurança (TI-01 
           data: {
             percentualDayUse: 12.5,
             ativo: true,
-            criadoPorId: admin.id,
+            administrador: { connect: { id: admin.id } },
           },
         }),
       (erro: any) => {
-        // Código 23505 = unique_violation no PostgreSQL (uq_um_conjunto_parametros_ativo)
         return String(erro?.message ?? '').includes('uq_um_conjunto_parametros_ativo') || erro?.code === 'P2002'
       },
     )
