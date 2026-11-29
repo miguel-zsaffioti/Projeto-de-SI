@@ -1,35 +1,158 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   TAMANHO_PAGINA,
   baixarCsv,
-  convitesTela,
-  filtrarConvites,
   formatarDataHora,
   montarCsv,
   percentual,
-  pesquisasTela,
 } from '../dados/respostas'
+import type { ConviteTela, PesquisaTela, StatusConviteTela } from '../dados/respostas'
+import { api } from '../lib/api'
+import { lerSessao } from '../lib/sessao'
 import './Respostas.css'
 
+type ResumoRespondentes = {
+  total: number
+  respondentes: number
+  pendentes: number
+}
+
+type RespondenteApi = {
+  id: string
+  estabelecimento: { nomeFantasia: string }
+  status: StatusConviteTela
+  respondidoEm: string | null
+}
+
+type DadosRespondentesApi = {
+  resumo: ResumoRespondentes
+  respondentes: RespondenteApi[]
+}
+
 export default function Respostas() {
-  const [pesquisaId, setPesquisaId] = useState(pesquisasTela[0].id)
+  const [pesquisas, setPesquisas] = useState<PesquisaTela[]>([])
+  const [pesquisaId, setPesquisaId] = useState('')
+  const [respondentes, setRespondentes] = useState<ConviteTela[]>([])
+  const [resumo, setResumo] = useState<ResumoRespondentes | null>(null)
   const [busca, setBusca] = useState('')
   const [pagina, setPagina] = useState(1)
+  const [carregandoPesquisas, setCarregandoPesquisas] = useState(true)
+  const [carregandoRespondentes, setCarregandoRespondentes] = useState(false)
+  const [erro, setErro] = useState<string | null>(null)
 
-  const pesquisa = pesquisasTela.find((item) => item.id === pesquisaId) ?? pesquisasTela[0]
-  const daPesquisa = useMemo(() => convitesTela.filter((convite) => convite.pesquisaId === pesquisaId), [pesquisaId])
-  const filtrados = useMemo(() => filtrarConvites(convitesTela, pesquisaId, busca), [pesquisaId, busca])
-  const total = daPesquisa.length
-  const responderam = daPesquisa.filter((convite) => convite.status === 'RESPONDIDO').length
-  const pendentes = total - responderam
+  useEffect(() => {
+    let ativo = true
+    const token = lerSessao()?.token
+    if (!token) {
+      setErro('Sessão não encontrada. Faça login novamente.')
+      setCarregandoPesquisas(false)
+      return () => {
+        ativo = false
+      }
+    }
+
+    api<PesquisaTela[]>('/api/pesquisas', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((pesquisasCarregadas) => {
+        if (!ativo) return
+        setPesquisas(pesquisasCarregadas)
+        setPesquisaId(pesquisasCarregadas[0]?.id ?? '')
+      })
+      .catch((erroApi: unknown) => {
+        if (ativo) setErro(erroApi instanceof Error ? erroApi.message : 'Não foi possível carregar as pesquisas.')
+      })
+      .finally(() => {
+        if (ativo) setCarregandoPesquisas(false)
+      })
+
+    return () => {
+      ativo = false
+    }
+  }, [])
+
+  useEffect(() => {
+    let ativo = true
+    if (!pesquisaId) {
+      setRespondentes([])
+      setResumo(null)
+      setCarregandoRespondentes(false)
+      return () => {
+        ativo = false
+      }
+    }
+
+    const token = lerSessao()?.token
+    if (!token) {
+      setErro('Sessão não encontrada. Faça login novamente.')
+      setCarregandoRespondentes(false)
+      return () => {
+        ativo = false
+      }
+    }
+
+    setCarregandoRespondentes(true)
+    setErro(null)
+    api<DadosRespondentesApi>(`/api/pesquisas/${encodeURIComponent(pesquisaId)}/respondentes`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((dados) => {
+        if (!ativo) return
+        setResumo(dados.resumo)
+        setRespondentes(
+          dados.respondentes.map((respondente) => ({
+            id: respondente.id,
+            estabelecimento: respondente.estabelecimento.nomeFantasia,
+            status: respondente.status,
+            respondidoEm: respondente.respondidoEm,
+          })),
+        )
+      })
+      .catch((erroApi: unknown) => {
+        if (ativo) {
+          setErro(erroApi instanceof Error ? erroApi.message : 'Não foi possível carregar as respostas.')
+          setRespondentes([])
+          setResumo(null)
+        }
+      })
+      .finally(() => {
+        if (ativo) setCarregandoRespondentes(false)
+      })
+
+    return () => {
+      ativo = false
+    }
+  }, [pesquisaId])
+
+  const pesquisa = pesquisas.find((item) => item.id === pesquisaId)
+  const nomePesquisa = pesquisa ? `${pesquisa.codigo} · ${pesquisa.titulo}` : ''
+  const filtrados = useMemo(() => {
+    const termo = busca.trim().toLocaleLowerCase('pt-BR')
+    return respondentes
+      .filter((respondente) => respondente.estabelecimento.toLocaleLowerCase('pt-BR').includes(termo))
+      .sort((a, b) => {
+        if (a.status !== b.status) {
+          if (a.status === 'RESPONDIDO') return -1
+          if (b.status === 'RESPONDIDO') return 1
+        }
+        if (a.respondidoEm && b.respondidoEm) return b.respondidoEm.localeCompare(a.respondidoEm)
+        return a.estabelecimento.localeCompare(b.estabelecimento, 'pt-BR')
+      })
+  }, [busca, respondentes])
+
   const totalPaginas = Math.max(1, Math.ceil(filtrados.length / TAMANHO_PAGINA))
   const paginaAtual = Math.min(pagina, totalPaginas)
   const inicio = (paginaAtual - 1) * TAMANHO_PAGINA
   const paginaItens = filtrados.slice(inicio, inicio + TAMANHO_PAGINA)
+  const carregando = carregandoPesquisas || carregandoRespondentes
 
   function escolherPesquisa(id: string) {
     setPesquisaId(id)
+    setBusca('')
     setPagina(1)
+    setRespondentes([])
+    setResumo(null)
+    setErro(null)
   }
 
   function buscar(valor: string) {
@@ -38,8 +161,12 @@ export default function Respostas() {
   }
 
   function exportar() {
-    const nome = pesquisa.nome.toLocaleLowerCase('pt-BR').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '')
-    baixarCsv(montarCsv(filtrados, pesquisa.nome), `respostas-${nome}.csv`)
+    if (!pesquisa || filtrados.length === 0) return
+    const nome = nomePesquisa
+      .toLocaleLowerCase('pt-BR')
+      .replace(/[^\p{L}\p{N}]+/gu, '-')
+      .replace(/^-|-$/g, '')
+    baixarCsv(montarCsv(filtrados, nomePesquisa), `respostas-${nome}.csv`)
   }
 
   return (
@@ -49,19 +176,32 @@ export default function Respostas() {
           <h1>Respostas dos Estabelecimentos</h1>
           <p>Controle direto de estabelecimentos que responderam ou estão pendentes na pesquisa selecionada.</p>
         </div>
-        <button type="button" className="respostas-exportar" onClick={exportar}>
+        <button
+          type="button"
+          className="respostas-exportar"
+          onClick={exportar}
+          disabled={carregando || !pesquisa || filtrados.length === 0}
+        >
           <IconeBaixar />
           Exportar (.csv)
         </button>
       </header>
 
+      {erro && <p className="respostas-alerta" role="alert">{erro}</p>}
+
       <form className="respostas-filtros" onSubmit={(evento) => evento.preventDefault()}>
         <label>
           Pesquisa / ciclo
-          <select aria-label="Pesquisa / ciclo" value={pesquisaId} onChange={(evento) => escolherPesquisa(evento.target.value)}>
-            {pesquisasTela.map((item) => (
+          <select
+            aria-label="Pesquisa / ciclo"
+            value={pesquisaId}
+            onChange={(evento) => escolherPesquisa(evento.target.value)}
+            disabled={carregandoPesquisas || pesquisas.length === 0}
+          >
+            {pesquisas.length === 0 && <option value="">{carregandoPesquisas ? 'Carregando...' : 'Nenhuma pesquisa cadastrada'}</option>}
+            {pesquisas.map((item) => (
               <option key={item.id} value={item.id}>
-                {item.nome}
+                {item.codigo} · {item.titulo}
               </option>
             ))}
           </select>
@@ -83,20 +223,20 @@ export default function Respostas() {
       <div className="respostas-metricas">
         <article>
           <span>Total de estabelecimentos</span>
-          <strong>{total}</strong>
+          <strong>{carregando ? '...' : resumo?.total ?? 0}</strong>
           <small>Base convocada para a coleta</small>
         </article>
         <article className="metrica-responderam">
           <span>Responderam</span>
           <strong>
-            {responderam} ({percentual(responderam, total)}%)
+            {carregando ? '...' : `${resumo?.respondentes ?? 0} (${percentual(resumo?.respondentes ?? 0, resumo?.total ?? 0)}%)`}
           </strong>
           <small>Respostas concluídas e validadas</small>
         </article>
         <article className="metrica-pendentes">
           <span>Não responderam / pendentes</span>
           <strong>
-            {pendentes} ({percentual(pendentes, total)}%)
+            {carregando ? '...' : `${resumo?.pendentes ?? 0} (${percentual(resumo?.pendentes ?? 0, resumo?.total ?? 0)}%)`}
           </strong>
           <small>Aguardando submissão do formulário</small>
         </article>
@@ -120,10 +260,14 @@ export default function Respostas() {
               </tr>
             </thead>
             <tbody>
-              {paginaItens.length === 0 ? (
+              {carregandoRespondentes ? (
+                <tr>
+                  <td colSpan={3} className="respostas-vazio">Carregando respostas...</td>
+                </tr>
+              ) : paginaItens.length === 0 ? (
                 <tr>
                   <td colSpan={3} className="respostas-vazio">
-                    Nenhum estabelecimento encontrado.
+                    {pesquisa ? (busca ? 'Nenhum estabelecimento encontrado.' : 'Nenhum estabelecimento convocado.') : 'Selecione uma pesquisa para consultar as respostas.'}
                   </td>
                 </tr>
               ) : (
@@ -132,8 +276,8 @@ export default function Respostas() {
                     <td>{convite.estabelecimento}</td>
                     <td>{convite.respondidoEm ? formatarDataHora(convite.respondidoEm) : '—'}</td>
                     <td>
-                      <span className={convite.status === 'RESPONDIDO' ? 'status respondido' : 'status pendente'}>
-                        {convite.status === 'RESPONDIDO' ? 'Respondido' : 'Pendente'}
+                      <span className={`status ${convite.status.toLocaleLowerCase('pt-BR')}`}>
+                        {convite.status === 'RESPONDIDO' ? 'Respondido' : convite.status === 'ENVIADO' ? 'Enviado' : 'Pendente'}
                       </span>
                     </td>
                   </tr>
@@ -147,7 +291,7 @@ export default function Respostas() {
             Página {filtrados.length === 0 ? 0 : paginaAtual} de {filtrados.length === 0 ? 0 : totalPaginas}
           </span>
           <div>
-            <button type="button" onClick={() => setPagina(paginaAtual - 1)} disabled={paginaAtual <= 1}>
+            <button type="button" onClick={() => setPagina(paginaAtual - 1)} disabled={paginaAtual <= 1 || carregandoRespondentes}>
               Anterior
             </button>
             {Array.from({ length: totalPaginas }, (_, indice) => indice + 1).map((numero) => (
@@ -157,12 +301,16 @@ export default function Respostas() {
                 className={numero === paginaAtual ? 'atual' : undefined}
                 aria-current={numero === paginaAtual ? 'page' : undefined}
                 onClick={() => setPagina(numero)}
-                disabled={filtrados.length === 0}
+                disabled={filtrados.length === 0 || carregandoRespondentes}
               >
                 {numero}
               </button>
             ))}
-            <button type="button" onClick={() => setPagina(paginaAtual + 1)} disabled={paginaAtual >= totalPaginas || filtrados.length === 0}>
+            <button
+              type="button"
+              onClick={() => setPagina(paginaAtual + 1)}
+              disabled={paginaAtual >= totalPaginas || filtrados.length === 0 || carregandoRespondentes}
+            >
               Próximo
             </button>
           </div>

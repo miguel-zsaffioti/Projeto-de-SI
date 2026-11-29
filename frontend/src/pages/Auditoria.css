@@ -286,6 +286,20 @@
   font-size: 0.8rem;
 }
 
+.editor-erro {
+  margin: 0 0 12px;
+  color: #c23a3a;
+  font-size: 0.84rem;
+}
+
+.editor-mensagem-erro {
+  color: #c23a3a;
+}
+
+.editor-mensagem-aviso {
+  color: #956300;
+}
+
 .editor-acoes {
   display: flex;
   justify-content: flex-end;

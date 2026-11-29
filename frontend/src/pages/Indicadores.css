@@ -455,3 +455,131 @@
     font-weight: 700;
     letter-spacing: 0.05em;
     text-transform: uppercase;
+  }
+
+  .indicadores-header-acoes {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .indicadores-btn-calcular {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    border: 0;
+    border-radius: 8px;
+    padding: 10px 14px;
+    background: #1e3a8a;
+    color: #fff;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .indicadores-btn-calcular:hover:not(:disabled) {
+    background: #172f70;
+  }
+
+  .indicadores-btn-calcular:disabled,
+  .indicadores-btn-exportar:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+
+  .indicadores-filtro-valor {
+    min-height: 36px;
+    display: flex;
+    align-items: center;
+    color: #1e293b;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .indicadores-alerta,
+  .indicadores-vazio {
+    margin: 0;
+    padding: 14px 16px;
+    border-radius: 8px;
+    font-size: 13px;
+  }
+
+  .indicadores-alerta {
+    border: 1px solid #fecaca;
+    background: #fef2f2;
+    color: #b91c1c;
+  }
+
+  .indicadores-vazio {
+    border: 1px solid #e6ecf5;
+    background: #fff;
+    color: #64748b;
+    text-align: center;
+  }
+
+  .indicadores-tabela-vazia {
+    padding: 22px 20px;
+    color: #64748b;
+    font-size: 13px;
+    text-align: center;
+  }
+
+  .indicadores-toast {
+    position: fixed;
+    right: 24px;
+    bottom: 24px;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    max-width: min(520px, calc(100vw - 32px));
+    padding: 12px 16px;
+    border-radius: 8px;
+    background: #166534;
+    color: #fff;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+    font-size: 13px;
+  }
+
+  .indicadores-toast-aviso {
+    background: #a16207;
+  }
+
+  .indicadores-toast-erro {
+    background: #b91c1c;
+  }
+
+  @media (max-width: 900px) {
+    .indicadores-page {
+      padding: 20px 16px 32px;
+    }
+
+    .indicadores-filtros-card {
+      grid-template-columns: 1fr 1fr;
+    }
+
+    .indicadores-auditoria-meta {
+      grid-column: 1 / -1;
+      padding: 8px 0 0;
+      border-left: 0;
+      border-top: 1px solid #e6ecf5;
+    }
+
+    .indicadores-kpi-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 560px) {
+    .indicadores-header-acoes,
+    .indicadores-header-acoes button {
+      width: 100%;
+    }
+
+    .indicadores-filtros-card,
+    .indicadores-kpi-grid {
+      grid-template-columns: 1fr;
+    }
+  }

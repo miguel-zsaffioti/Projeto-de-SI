@@ -1,12 +1,14 @@
 export type TipoPesquisaTela = 'CONSOLIDADA' | 'EXPECTATIVA'
-export type TipoCampo = 'percentual' | 'boletim' | 'email'
+export type TipoCampo = 'percentual' | 'boletim' | 'email' | 'texto'
 
 export type CampoAuditoria = {
   id: string
+  periodoId?: string
   rotulo: string
   tipo: TipoCampo
   valor: string | null
   excluido: boolean
+  valorRestauracao?: string | null
 }
 
 export type RespostaAuditoria = {
@@ -28,93 +30,6 @@ export type RegistroHistorico = {
   valorNovo: string
   acao: string
 }
-
-export const respostasIniciais: RespostaAuditoria[] = [
-  {
-    id: '101',
-    estabelecimento: 'Hotel Central Olímpia',
-    pesquisa: 'CONSOLIDADA',
-    campos: [
-      { id: '101-fev', rotulo: 'Taxa de ocupação · Fevereiro/2025', tipo: 'percentual', valor: '68', excluido: false },
-      { id: '101-carnaval', rotulo: 'Taxa de ocupação · Carnaval', tipo: 'percentual', valor: '81', excluido: false },
-      { id: '101-finados', rotulo: 'Taxa de ocupação · Finados', tipo: 'percentual', valor: '55', excluido: true },
-      { id: '101-boletim', rotulo: 'Preferência do boletim', tipo: 'boletim', valor: 'EMAIL', excluido: false },
-      { id: '101-email', rotulo: 'E-mail de confirmação', tipo: 'email', valor: 'contato@centralolimpia.example.com', excluido: false },
-    ],
-  },
-  {
-    id: '102',
-    estabelecimento: 'Pousada Sol Nascente',
-    pesquisa: 'EXPECTATIVA',
-    campos: [
-      { id: '102-carnaval', rotulo: 'Taxa de ocupação · Carnaval', tipo: 'percentual', valor: '74', excluido: false },
-      { id: '102-corpus', rotulo: 'Taxa de ocupação · Corpus Christi', tipo: 'percentual', valor: '62', excluido: false },
-      { id: '102-boletim', rotulo: 'Preferência do boletim', tipo: 'boletim', valor: 'WHATSAPP', excluido: false },
-      { id: '102-email', rotulo: 'E-mail de confirmação', tipo: 'email', valor: null, excluido: false },
-    ],
-  },
-  {
-    id: '103',
-    estabelecimento: 'Hotel Jardim das Palmeiras',
-    pesquisa: 'CONSOLIDADA',
-    campos: [
-      { id: '103-fev', rotulo: 'Taxa de ocupação · Fevereiro/2025', tipo: 'percentual', valor: '82', excluido: false },
-      { id: '103-carnaval', rotulo: 'Taxa de ocupação · Carnaval', tipo: 'percentual', valor: '90', excluido: false },
-      { id: '103-boletim', rotulo: 'Preferência do boletim', tipo: 'boletim', valor: 'NAO_QUERO', excluido: false },
-      { id: '103-email', rotulo: 'E-mail de confirmação', tipo: 'email', valor: null, excluido: false },
-    ],
-  },
-  {
-    id: '104',
-    estabelecimento: 'Pousada Recanto das Flores',
-    pesquisa: 'EXPECTATIVA',
-    campos: [
-      { id: '104-natal', rotulo: 'Taxa de ocupação · Natal', tipo: 'percentual', valor: '55', excluido: false },
-      { id: '104-ano', rotulo: 'Taxa de ocupação · Ano Novo', tipo: 'percentual', valor: '70', excluido: false },
-      { id: '104-boletim', rotulo: 'Preferência do boletim', tipo: 'boletim', valor: 'EMAIL', excluido: false },
-      { id: '104-email', rotulo: 'E-mail de confirmação', tipo: 'email', valor: 'contato@recantodasflores.example.com', excluido: false },
-    ],
-  },
-]
-
-export const historicoInicial: RegistroHistorico[] = [
-  {
-    id: 'h1',
-    quando: '18/02/2025 às 14:32',
-    usuario: 'Administrador OTO',
-    papel: 'Coordenação',
-    respostaId: '101',
-    estabelecimento: 'Hotel Central Olímpia',
-    campo: 'Taxa de ocupação · Fevereiro/2025',
-    valorAnterior: '72%',
-    valorNovo: '68%',
-    acao: 'Correção do administrador',
-  },
-  {
-    id: 'h2',
-    quando: '18/02/2025 às 11:15',
-    usuario: 'Administrador OTO',
-    papel: 'Coordenação',
-    respostaId: '102',
-    estabelecimento: 'Pousada Sol Nascente',
-    campo: 'Taxa de ocupação · Carnaval',
-    valorAnterior: '70%',
-    valorNovo: '74%',
-    acao: 'Correção do administrador',
-  },
-  {
-    id: 'h3',
-    quando: '17/02/2025 às 16:40',
-    usuario: 'Administrador OTO',
-    papel: 'Coordenação',
-    respostaId: '101',
-    estabelecimento: 'Hotel Central Olímpia',
-    campo: 'Taxa de ocupação · Finados',
-    valorAnterior: '55%',
-    valorNovo: 'Excluído',
-    acao: 'Campo excluído',
-  },
-]
 
 const BOLETINS: Record<string, string> = {
   NAO_QUERO: 'Não quero receber',
@@ -151,24 +66,9 @@ export function validarCampo(campo: CampoAuditoria) {
     const numero = Number(campo.valor.replace(',', '.'))
     if (Number.isNaN(numero) || numero < 0 || numero > 100) return 'A taxa deve ficar entre 0 e 100'
   }
-  if (campo.tipo === 'boletim' && !campo.valor) return 'Informe a preferência ou exclua o campo'
+  if (campo.tipo === 'boletim' && !campo.valor) return 'Informe a preferência'
   if (campo.tipo === 'email' && campo.valor && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(campo.valor)) {
     return 'Informe um e-mail válido'
   }
   return null
-}
-
-export function descreverAlteracao(antes: CampoAuditoria, depois: CampoAuditoria) {
-  if (antes.excluido === depois.excluido && antes.valor === depois.valor) return null
-  if (!antes.excluido && depois.excluido) {
-    return { valorAnterior: formatarValor(antes), valorNovo: 'Excluído', acao: 'Campo excluído' }
-  }
-  if (antes.excluido && !depois.excluido) {
-    return { valorAnterior: 'Excluído', valorNovo: formatarValor(depois), acao: 'Campo restaurado' }
-  }
-  return {
-    valorAnterior: formatarValor(antes),
-    valorNovo: formatarValor(depois),
-    acao: 'Correção do administrador',
-  }
 }
