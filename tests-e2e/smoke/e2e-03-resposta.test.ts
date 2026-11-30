@@ -57,14 +57,20 @@ describe('E2E-03 — Envio de resposta pelo link único do estabelecimento (UC04
     const opcoesBoletim = await driver.findElements(By.css('button[role="radio"]'))
     await opcoesBoletim[2].click() // Seleciona "E-mail"
 
-    const inputEmailBoletim = await driver.wait(until.elementLocated(By.id('email-boletim')), 5000)
-    const botaoEnviar = await driver.findElement(By.css('button[type="submit"]'))
-    await botaoEnviar.click()
+    await driver.wait(until.elementLocated(By.id('email-boletim')), 5000)
+    await driver.findElement(By.css('button[type="submit"]')).click()
 
-    await driver.wait(async () => (await inputEmailBoletim.getAttribute('aria-invalid')) === 'true', 3000)
+    // Localiza o campo de novo a cada leitura: o React pode recriar o elemento ao exibir o erro.
+    await driver.wait(async () => {
+      try {
+        return (await driver.findElement(By.id('email-boletim')).getAttribute('aria-invalid')) === 'true'
+      } catch {
+        return false
+      }
+    }, 5000)
 
-    await inputEmailBoletim.sendKeys('gerencia@hotelteste.com.br')
-    await botaoEnviar.click()
+    await driver.findElement(By.id('email-boletim')).sendKeys('gerencia@hotelteste.com.br')
+    await driver.findElement(By.css('button[type="submit"]')).click()
 
     const tituloSucesso = await driver.wait(until.elementLocated(By.css('.resposta-secao-titulo')), 8000)
     assert.equal(await tituloSucesso.getText(), 'Resposta enviada')
