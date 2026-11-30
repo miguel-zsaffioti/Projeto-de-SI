@@ -1,4 +1,4 @@
-name: Pipeline de Testes OTO
+name: CI - Testes Olympia Tourist System
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
     branches: [ main ]
 
 jobs:
-  # JOB 1: Back-end (Testes de Integração e API)
+  # JOB 1: Banco PostgreSQL + Prisma + API + 21 Testes Automatizados
   testes-backend:
     name: Back-end (Prisma + API + Testes)
     runs-on: ubuntu-latest
@@ -36,10 +36,6 @@ jobs:
       ADMIN_SENHA: Admin@123
       ADMIN_NOME: Admin OTO Teste
 
-    defaults:
-      run:
-        working-directory: ./backend
-
     steps:
       - name: Baixar código do repositório
         uses: actions/checkout@v4
@@ -48,34 +44,43 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-          cache: 'npm'
-          cache-dependency-path: backend/package-lock.json
 
       - name: Instalar dependências do Back-end
-        run: npm ci
+        working-directory: ./backend
+        run: npm install
 
       - name: Gerar Prisma Client e aplicar as migrations no banco
+        working-directory: ./backend
         run: |
           npm run db:generate
           npm run db:deploy
 
       - name: Popular banco com Seed inicial
+        working-directory: ./backend
         run: npm run db:seed
 
       - name: Subir API e executar roteiro de testes (21 testes)
-        run: npm run test:roteiro
+        working-directory: ./backend
+        run: |
+          npm run dev &
+          npx wait-on http://localhost:3001/health -t 30000
+          npm run testar | tee resultado-testes.log
+          if grep -q "Falhou" resultado-testes.log; then
+            echo "Erro: Um ou mais testes da API falharam!"
+            exit 1
+          fi
 
       - name: Rodar testes unitários (quando configurados)
+        working-directory: ./backend
         run: npm test --if-present
 
-  # JOB 2: Front-end (Build e Testes de Componentes)
+  # JOB 2: Build e Testes do Front-end (React + Vite + TypeScript)
   testes-frontend:
     name: Front-end (Build Vite + Componentes)
     runs-on: ubuntu-latest
 
-    defaults:
-      run:
-        working-directory: ./frontend
+    env:
+      VITE_API_URL: http://localhost:3001
 
     steps:
       - name: Baixar código do repositório
@@ -85,17 +90,13 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-          cache: 'npm'
-          cache-dependency-path: frontend/package-lock.json
 
-      - name: Instalar dependências do Front-end
-        run: npm ci
-
-      - name: Validar compilação (TypeScript + Vite Build)
-        run: npm run build
-
-      - name: Rodar testes de interface (quando configurados)
-        run: npm test --if-present
+      - name: Instalar dependências e validar Build do Front-end
+        working-directory: ./frontend
+        run: |
+          npm install
+          npm run build
+          npm test --if-present
 
   # JOB 3: Selenium E2E (Smoke Test)
   testes-e2e-selenium:
