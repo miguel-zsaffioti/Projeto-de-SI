@@ -2,7 +2,9 @@
 
 Projeto desenvolvido na disciplina de **Projeto e Desenvolvimento de Sistemas de Informação**.
 
-**Equipe:** Alessandro · João Prado · Ligia Keiko · Miguel Saffioti · Nayara · Yuri Faria
+Sistema para o Observatório de Turismo de Olímpia (OTO): o administrador cria pesquisas de ocupação, envia um link único para cada meio de hospedagem, acompanha quem respondeu, calcula os indicadores (taxa de ocupação, diária média, RevPAR, receita estimada) e exporta os resultados.
+
+Licença: [MIT](LICENSE) · Créditos: [equipe](#créditos)
 
 ---
 
@@ -28,7 +30,7 @@ Projeto desenvolvido na disciplina de **Projeto e Desenvolvimento de Sistemas de
 
 ```bash
 # 1. Clone o repositório
-git clone <url-do-repo>
+git clone https://github.com/miguel-zsaffioti/Projeto-de-SI.git
 cd Projeto-de-SI
 
 # 2. Suba todos os serviços
@@ -497,18 +499,37 @@ npm run dev              # http://localhost:5173
 > O banco ainda precisa do Docker (ou PostgreSQL instalado localmente).  
 > Para subir só o banco via Docker: `docker compose up db`
 
+Telas do frontend: `/login`, `/auditoria`, `/respostas`, `/indicadores`, `/nova-pesquisa`, `/parametros-e-formulas`, `/importacao-historico` e o formulário público `/responder/:token`.
+
+---
+
+## Testes
+
+| Tipo | Onde | Como rodar |
+|---|---|---|
+| Unitários do backend | `backend/tests/` | `cd backend && npm test` (não precisa de banco nem API) |
+| Roteiro da API | `backend/scripts/roteiro-testes.ts` | `cd backend && npm run testar` (com a API rodando e o seed aplicado) |
+| E2E com Selenium | `tests-e2e/smoke/` | `cd tests-e2e && npm install && npm run test:smoke` (com API e frontend rodando e o Chrome instalado) |
+
+Os testes E2E leem `FRONT_URL` (padrão `http://localhost:5173`) e `API_URL` (padrão `http://localhost:3001`).
+
+A cada push ou pull request na `main`, o GitHub Actions (`.github/workflows/testes-ci.yml`) sobe um PostgreSQL, aplica as migrations e o seed e roda as três suítes, além do build do frontend.
+
 ---
 
 ## Estrutura do projeto
 
 ```
 Projeto-de-SI/
+├── .github/workflows/
+│   └── testes-ci.yml           # CI: testes do backend, build do frontend e E2E Selenium
 ├── backend/                    # API Express.js + TypeScript + Prisma
 │   ├── prisma/
 │   │   ├── schema.prisma       # fonte de verdade do banco (todos os modelos OTO)
-│   │   └── migrations/         # migrations versionadas (inclui índices parciais, CHECKs e views)
-│   ├── prisma/dados/           # inventário, RHC e parâmetros usados no seed
-│   ├── prisma/seed.ts          # npm run db:seed
+│   │   ├── migrations/         # migrations versionadas (inclui índices parciais, CHECKs e views)
+│   │   ├── dados/              # inventário, RHC e parâmetros usados no seed
+│   │   ├── seed.ts             # npm run db:seed
+│   │   └── seed-pesquisa-demo.ts # npm run db:seed:demo (pesquisa de teste com links)
 │   ├── src/
 │   │   ├── index.ts            # sobe o servidor
 │   │   ├── app.ts              # middlewares e rotas
@@ -516,37 +537,48 @@ Projeto-de-SI/
 │   │   ├── errors/             # ErroHttp
 │   │   ├── middlewares/        # autenticação do admin e tratamento de erros
 │   │   ├── modules/
-│   │   │   ├── auth/           # login do administrador
+│   │   │   ├── auth/           # login do administrador (UC01)
 │   │   │   ├── estabelecimentos/ # consulta do inventário (somente leitura)
+│   │   │   ├── pesquisas/      # criar pesquisa e gerar links únicos (UC02 / UC03)
+│   │   │   ├── envios/         # envio dos convites por e-mail e WhatsApp
+│   │   │   ├── formulario/     # formulário de resposta por link único (UC04 / UC05)
+│   │   │   ├── respondentes/   # painel de respondentes e reenvio (UC06 / UC07)
+│   │   │   ├── respostas/      # correção pelo admin e histórico (UC08)
+│   │   │   ├── indicadores/    # cálculo (calculo.ts), rotas e exportação CSV (UC09 / UC12)
 │   │   │   ├── parametros/     # % de day use e diárias médias (UC10)
-│   │   │   ├── importacoes/    # importação do histórico em CSV (UC11)
-│   │   │   ├── pesquisas/      # criar pesquisa e gerar links únicos
-│   │   │   ├── formulario/     # formulário de resposta por link único
-│   │   │   ├── indicadores/    # cálculo dos indicadores (calculo.ts) e rotas
-│   │   │   └── respostas/      # correção pelo admin e histórico
-│   │   └── lib/
-│   │       ├── prisma.ts       # singleton do PrismaClient
-│   │       ├── diasUteis.ts    # regra de dias úteis (ponto único para incluir feriados)
-│   │       ├── prazo.ts        # prazo padrão de 5 dias úteis (horário de Brasília)
-│   │       └── token.ts        # geração e hash dos tokens dos links
+│   │   │   └── importacoes/    # importação do histórico em CSV (UC11)
+│   │   ├── lib/
+│   │   │   ├── prisma.ts       # singleton do PrismaClient
+│   │   │   ├── email.ts        # envio de e-mail via SMTP (nodemailer)
+│   │   │   ├── situacaoPesquisa.ts # encerramento automático pelo prazo
+│   │   │   ├── diasUteis.ts    # regra de dias úteis (ponto único para incluir feriados)
+│   │   │   ├── prazo.ts        # prazo padrão de 5 dias úteis (horário de Brasília)
+│   │   │   └── token.ts        # geração e hash dos tokens dos links
+│   │   ├── types/              # tipagem extra do Express
+│   │   └── utils/              # helpers das rotas
 │   ├── tests/                  # testes unitários e planilha de conferência
 │   ├── scripts/                # roteiro guiado de testes (npm run testar)
-│   ├── tsconfig.json
+│   ├── .env.example
 │   ├── Dockerfile
 │   └── package.json
 ├── frontend/                   # App React + TypeScript (Vite)
 │   ├── src/
 │   │   ├── main.tsx
-│   │   ├── App.tsx
-│   │   └── vite-env.d.ts
+│   │   ├── App.tsx             # rotas das telas
+│   │   ├── pages/              # Login, Auditoria, Respostas, Indicadores, Pesquisa, Parâmetros, Importação, RespostaPesquisa
+│   │   ├── components/         # layout do painel e marca
+│   │   └── lib/                # cliente da API, sessão e formatação
 │   ├── index.html
-│   ├── tsconfig.json
-│   ├── tsconfig.node.json
 │   ├── vite.config.ts
-│   └── Dockerfile
+│   ├── Dockerfile
+│   └── package.json
+├── tests-e2e/                  # testes de ponta a ponta com Selenium
+│   ├── helpers/                # criação do navegador e login pela API
+│   └── smoke/                  # suíte de fumaça (E2E-01, 03, 05, 07 e 08)
 ├── database/
 │   └── schema.sql              # schema SQL de referência (não é executado; o banco vem das migrations)
 ├── docker-compose.yml
+├── LICENSE
 └── README.md
 ```
 
@@ -565,6 +597,10 @@ Projeto-de-SI/
 | `LINK_TOKEN_SECRET` | usa o `JWT_SECRET` | Segredo que gera os links únicos dos convites (use um próprio) |
 | `BASE_URL` | `http://localhost:5173` | Endereço do frontend, usado para montar os links únicos |
 | `ADMIN_EMAIL` / `ADMIN_SENHA` / `ADMIN_NOME` | `admin@oto.local` / `Admin@123` | Admin criado pelo seed |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` | — / `587` / `false` | Servidor de e-mail para enviar os convites (opcional) |
+| `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | — | Credenciais e remetente do e-mail. Sem SMTP, a pesquisa é criada e os envios ficam `FALHOU` |
+
+Veja `backend/.env.example` para um modelo pronto.
 
 ### Frontend
 
@@ -574,7 +610,44 @@ Projeto-de-SI/
 
 ---
 
-## Documentação
+## O que falta para a continuidade
 
-- [Documento de Casos de Uso (OTO)](docs/) — 12 casos de uso, UC01–UC12
-- [Schema do banco](database/schema.sql) — PostgreSQL, baseado no Documento de Requisitos validado
+O módulo de pesquisas cobre os casos de uso UC01 a UC12. Para seguir com o projeto, estes são os pontos em aberto:
+
+**Para colocar em produção**
+- Configurar um SMTP real (`SMTP_*`) e trocar `JWT_SECRET`, `LINK_TOKEN_SECRET` e a senha do admin padrão.
+- Definir onde hospedar (API, frontend e PostgreSQL) e ajustar `BASE_URL` e `VITE_API_URL` para o endereço público.
+- Substituir os dados de exemplo do seed pelos reais do OTO: inventário de meios de hospedagem, `totalLeitos` (coluna LEITOS da aba MH) e as diárias médias.
+
+**Regras que dependem de validação com o OTO**
+- Feriados no prazo de 5 dias úteis: hoje só sábado e domingo não contam. Basta preencher `FERIADOS` em `backend/src/lib/diasUteis.ts`.
+- O WhatsApp não é enviado automaticamente: o sistema gera a mensagem e o link `wa.me`, e o administrador envia (RN04). Uma integração com a API do WhatsApp Business seria a evolução natural.
+
+**Testes**
+- Faltam testes automatizados para a leitura da aba ACUMULADO (`planilhaAcumulado.ts`), as datas na confirmação da importação, a diária por período e as pesquisas com períodos mistos.
+- A suíte E2E cobre os cenários de fumaça (E2E-01, 03, 05, 07 e 08). Os demais cenários do Plano de Testes (regressão) ainda não foram automatizados.
+
+**Evoluções possíveis**
+- Mais de um administrador, com cadastro e recuperação de senha.
+- Gráficos de série histórica dos indicadores no painel.
+
+---
+
+## Créditos
+
+Projeto desenvolvido na disciplina de **Projeto e Desenvolvimento de Sistemas de Informação**, para o Observatório de Turismo de Olímpia (OTO).
+
+| Integrante | Papel |
+|---|---|
+| Alessandro | QA (testes e automação E2E) |
+| João Prado | Desenvolvedor Backend |
+| Ligia Keiko | Desenvolvedora Frontend |
+| Miguel Saffioti | Product Owner |
+| Nayara | Designer UI/UX |
+| Yuri Faria | Desenvolvedor Backend |
+
+---
+
+## Licença
+
+Distribuído sob a licença [MIT](LICENSE). Pode ser usado, copiado, modificado e redistribuído livremente, desde que o aviso de copyright seja mantido.

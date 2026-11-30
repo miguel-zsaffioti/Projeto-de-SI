@@ -4,8 +4,7 @@
   "version": "1.0.0",
   "scripts": {
     "test:smoke": "node --import tsx --test --test-reporter=spec smoke/*.test.ts",
-    "test:regressao": "node --import tsx --test --test-reporter=spec regressao/*.test.ts",
-    "test": "node --import tsx --test --test-reporter=spec smoke/*.test.ts regressao/*.test.ts"
+    "test": "node --import tsx --test --test-reporter=spec smoke/*.test.ts"
   },
   "devDependencies": {
     "@types/node": "^20.14.15",
