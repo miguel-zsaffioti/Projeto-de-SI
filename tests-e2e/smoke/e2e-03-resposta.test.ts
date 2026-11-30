@@ -72,7 +72,11 @@ describe('E2E-03 — Envio de resposta pelo link único do estabelecimento (UC04
     await driver.findElement(By.id('email-boletim')).sendKeys('gerencia@hotelteste.com.br')
     await driver.findElement(By.css('button[type="submit"]')).click()
 
-    const tituloSucesso = await driver.wait(until.elementLocated(By.css('.resposta-secao-titulo')), 8000)
+    // O formulário também usa .resposta-secao-titulo nas seções; espera o título da confirmação.
+    const tituloSucesso = await driver.wait(
+      until.elementLocated(By.xpath("//*[contains(@class,'resposta-secao-titulo') and normalize-space()='Resposta enviada']")),
+      8000
+    )
     assert.equal(await tituloSucesso.getText(), 'Resposta enviada')
   })
 })
