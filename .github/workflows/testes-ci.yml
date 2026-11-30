@@ -1,4 +1,103 @@
-# JOB 3: Selenium E2E (Smoke Test)
+name: Pipeline de Testes OTO
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  # JOB 1: Back-end (Testes de Integração e API)
+  testes-backend:
+    name: Back-end (Prisma + API + Testes)
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: oto_user
+          POSTGRES_PASSWORD: oto_pass
+          POSTGRES_DB: oto
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql://oto_user:oto_pass@localhost:5432/oto
+      PORT: 3001
+      JWT_SECRET: segredo_ci_oto_2026
+      JWT_EXPIRES_IN: 8h
+      ADMIN_EMAIL: admin@oto.local
+      ADMIN_SENHA: Admin@123
+      ADMIN_NOME: Admin OTO Teste
+
+    defaults:
+      run:
+        working-directory: ./backend
+
+    steps:
+      - name: Baixar código do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Instalar dependências do Back-end
+        run: npm ci
+
+      - name: Gerar Prisma Client e aplicar as migrations no banco
+        run: |
+          npm run db:generate
+          npm run db:deploy
+
+      - name: Popular banco com Seed inicial
+        run: npm run db:seed
+
+      - name: Subir API e executar roteiro de testes (21 testes)
+        run: npm run test:roteiro
+
+      - name: Rodar testes unitários (quando configurados)
+        run: npm test --if-present
+
+  # JOB 2: Front-end (Build e Testes de Componentes)
+  testes-frontend:
+    name: Front-end (Build Vite + Componentes)
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: ./frontend
+
+    steps:
+      - name: Baixar código do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Instalar dependências do Front-end
+        run: npm ci
+
+      - name: Validar compilação (TypeScript + Vite Build)
+        run: npm run build
+
+      - name: Rodar testes de interface (quando configurados)
+        run: npm test --if-present
+
+  # JOB 3: Selenium E2E (Smoke Test)
   testes-e2e-selenium:
     name: E2E Selenium (Smoke Test)
     runs-on: ubuntu-latest
